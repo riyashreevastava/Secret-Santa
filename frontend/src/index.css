@@ -21,7 +21,11 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-float-gentle,
   .animate-twinkle,
-  .animate-snow-drift {
+  .animate-snow-drift,
+  .animate-gift-wobble,
+  .animate-reveal-pop,
+  .gift-lid-transition {
     animation: none !important;
+    transition: none !important;
   }
 }
