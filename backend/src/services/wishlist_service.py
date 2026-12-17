@@ -141,19 +141,133 @@ class WishlistService:
 
     def get_my_assignment(self, event_id: str, caller: RequestUser) -> dict[str, Any]:
         """Return only the caller's own confidential assignment (never other users')."""
-        self._ensure_event_member(event_id, caller.user_id)
+        event_item = self._ensure_event_member(event_id, caller.user_id)
+        if bool(event_item.get("drawBlocked", False)):
+            return {
+                "assigned": False,
+                "drawBlocked": True,
+                "drawBlockedReason": event_item.get(
+                    "drawBlockedReason",
+                    "Draw is currently paused pending organizer intervention.",
+                ),
+                "assignment": None,
+            }
         assignment = self._get_assignment_for_giver(event_id, caller.user_id)
         if not assignment:
-            return {"assigned": False, "assignment": None}
+            return {"assigned": False, "drawBlocked": False, "assignment": None}
+        recipient_id = assignment["recipientId"]
+        assigned_at = assignment.get("assignedAt", "")
         return {
             "assigned": True,
+            "drawBlocked": False,
             "assignment": {
                 "eventId": event_id,
                 "giverId": assignment["giverId"],
-                "recipientId": assignment["recipientId"],
+                "recipientId": recipient_id,
                 "recipientName": assignment.get("recipientName", "Assigned Recipient"),
-                "assignedAt": assignment.get("assignedAt", ""),
+                "assignedAt": assigned_at,
+                "giftPurchased": bool(assignment.get("giftPurchased", False)),
+                "assignmentVersion": f"{recipient_id}:{assigned_at}",
             },
+        }
+
+    def get_my_reveal(self, event_id: str, caller: RequestUser) -> dict[str, Any]:
+        """
+        Return the authenticated caller's private reveal payload:
+        - Never returns who is giving a gift to the caller.
+        - Never returns any other participant's assignment.
+        - Blocks active use if the draw is marked drawBlocked pending intervention.
+        - Includes event budget/date and the assigned recipient's authorized wishlist.
+        """
+        event_item = self._ensure_event_member(event_id, caller.user_id)
+        draw_blocked = bool(event_item.get("drawBlocked", False))
+        draw_blocked_reason = str(event_item.get("drawBlockedReason", ""))
+        event_summary = {
+            "eventId": event_item["eventId"],
+            "name": event_item["name"],
+            "eventDate": event_item["eventDate"],
+            "minBudget": int(event_item["minBudget"]),
+            "maxBudget": int(event_item["maxBudget"]),
+            "currency": event_item.get("currency", "INR"),
+            "status": event_item.get("status", "upcoming"),
+            "drawBlocked": draw_blocked,
+            "drawBlockedReason": draw_blocked_reason,
+        }
+
+        if draw_blocked:
+            return {
+                "assigned": False,
+                "drawBlocked": True,
+                "drawBlockedReason": draw_blocked_reason
+                or "This exchange's draw is paused pending organizer intervention.",
+                "event": event_summary,
+                "assignment": None,
+                "recipientWishlist": None,
+            }
+
+        assignment = self._get_assignment_for_giver(event_id, caller.user_id)
+        if not assignment:
+            return {
+                "assigned": False,
+                "drawBlocked": False,
+                "drawBlockedReason": "",
+                "event": event_summary,
+                "assignment": None,
+                "recipientWishlist": None,
+            }
+
+        recipient_id = assignment["recipientId"]
+        assigned_at = assignment.get("assignedAt", "")
+        wishlist_resp = self._table.get_item(
+            Key={"PK": f"EVENT#{event_id}", "SK": f"WISHLIST#{recipient_id}"}
+        )
+        wishlist_record = wishlist_resp.get("Item")
+        recipient_wishlist = (
+            _clean_wishlist_record(wishlist_record)
+            if wishlist_record
+            else _empty_wishlist(event_id, recipient_id)
+        )
+
+        return {
+            "assigned": True,
+            "drawBlocked": False,
+            "drawBlockedReason": "",
+            "event": event_summary,
+            "assignment": {
+                "eventId": event_id,
+                "recipientId": recipient_id,
+                "recipientName": assignment.get("recipientName", "Assigned Recipient"),
+                "assignedAt": assigned_at,
+                "giftPurchased": bool(assignment.get("giftPurchased", False)),
+                "assignmentVersion": f"{recipient_id}:{assigned_at}",
+            },
+            "recipientWishlist": recipient_wishlist,
+        }
+
+    def mark_gift_purchased(
+        self, event_id: str, caller: RequestUser, purchased: bool
+    ) -> dict[str, Any]:
+        """Allow an active giver to mark whether they purchased a gift for their current match."""
+        event_item = self._ensure_event_member(event_id, caller.user_id)
+        if bool(event_item.get("drawBlocked", False)):
+            raise EventServiceError(
+                "Draw is paused pending organizer intervention.", 409
+            )
+
+        assignment = self._get_assignment_for_giver(event_id, caller.user_id)
+        if not assignment:
+            raise EventServiceError(
+                "You do not have an active assignment in this exchange.", 404
+            )
+
+        now = _utc_iso()
+        assignment["giftPurchased"] = bool(purchased)
+        assignment["giftPurchasedAt"] = now
+        self._table.put_item(Item=assignment)
+        return {
+            "eventId": event_id,
+            "giftPurchased": bool(purchased),
+            "giftPurchasedAt": now,
         }
 
     def forbid_all_assignments_access(
@@ -170,11 +284,15 @@ class WishlistService:
         self, event_id: str, owner_id: str, caller: RequestUser
     ) -> dict[str, Any]:
         """Fetch wishlist only if caller is the owner or the owner's assigned giver."""
-        self._ensure_event_member(event_id, caller.user_id)
+        event_item = self._ensure_event_member(event_id, caller.user_id)
 
         is_owner = caller.user_id == owner_id
         is_assigned_giver = False
         if not is_owner:
+            if bool(event_item.get("drawBlocked", False)):
+                raise EventServiceError(
+                    "Draw is currently paused pending organizer intervention.", 403
+                )
             assignment = self._get_assignment_for_giver(event_id, caller.user_id)
             is_assigned_giver = bool(
                 assignment and assignment.get("recipientId") == owner_id

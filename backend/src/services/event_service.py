@@ -55,6 +55,29 @@ def _generate_invite_code(length: int = 8) -> str:
     return f"{token[:4]}-{token[4:]}"
 
 
+def _clean_reassignment_stats(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    return {
+        "strategy": str(raw.get("strategy", "")),
+        "assignmentVersion": int(raw.get("assignmentVersion", 1)),
+        "totalActiveParticipants": int(raw.get("totalActiveParticipants", 0)),
+        "unchangedAssignmentsCount": int(raw.get("unchangedAssignmentsCount", 0)),
+        "changedAssignmentsCount": int(raw.get("changedAssignmentsCount", 0)),
+        "assignmentPreservationPercent": float(
+            raw.get("assignmentPreservationPercent", 0.0)
+        ),
+        "purchasedGiftsPreservedCount": int(
+            raw.get("purchasedGiftsPreservedCount", 0)
+        ),
+        "purchasedGiftsChangedCount": int(raw.get("purchasedGiftsChangedCount", 0)),
+        "notifiedParticipantsCount": int(raw.get("notifiedParticipantsCount", 0)),
+        "interventionRequired": bool(raw.get("interventionRequired", False)),
+        "reason": str(raw.get("reason", "")),
+        "reassignedAt": str(raw.get("reassignedAt", "")),
+    }
+
+
 def _clean_event_payload(item: dict[str, Any]) -> dict[str, Any]:
     return {
         "eventId": item["eventId"],
@@ -74,7 +97,11 @@ def _clean_event_payload(item: dict[str, Any]) -> dict[str, Any]:
         "organizerName": item.get("organizerName", ""),
         "drawCompleted": bool(item.get("drawCompleted", False)),
         "drawCompletedAt": item.get("drawCompletedAt", ""),
+        "drawBlocked": bool(item.get("drawBlocked", False)),
+        "drawBlockedReason": str(item.get("drawBlockedReason", "")),
+        "assignmentVersion": int(item.get("assignmentVersion", 0)),
         "matchedParticipantCount": int(item.get("matchedParticipantCount", 0)),
+        "reassignmentStats": _clean_reassignment_stats(item.get("reassignmentStats")),
         "createdAt": item.get("createdAt", ""),
         "updatedAt": item.get("updatedAt", ""),
     }
@@ -383,8 +410,27 @@ class EventService:
             exchanges.append(cleaned)
 
         exchanges.sort(key=lambda item: item["eventDate"])
+
+        notif_resp = self._table.query(
+            KeyConditionExpression=Key("PK").eq(f"USER#{user_id}")
+            & Key("SK").begins_with("NOTIFICATION#")
+        )
+        notifications = [
+            {
+                "id": row.get("notificationId", row.get("SK", "")),
+                "eventId": row.get("eventId", ""),
+                "eventName": row.get("eventName", ""),
+                "type": row.get("type", "info"),
+                "message": row.get("message", ""),
+                "timestamp": row.get("createdAt", ""),
+            }
+            for row in notif_resp.get("Items", [])
+        ]
+        notifications.sort(key=lambda n: n["timestamp"], reverse=True)
+
         return {
             "exchanges": exchanges,
+            "notifications": notifications,
         }
 
     def get_exchange_detail(self, event_id: str, user_id: str) -> dict[str, Any]:
