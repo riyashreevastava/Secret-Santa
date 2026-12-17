@@ -12,6 +12,7 @@ import { ExchangeDetailPage } from "../pages/ExchangeDetailPage";
 import { HomePage } from "../pages/HomePage";
 import { JoinExchangePage } from "../pages/JoinExchangePage";
 import { NotFoundPage } from "../pages/NotFoundPage";
+import { RevealPage } from "../pages/RevealPage";
 import { WishlistPage } from "../pages/WishlistPage";
 
 /**
@@ -33,6 +34,11 @@ export function AppRouter() {
               path="/exchanges/:eventId"
               element={<ExchangeDetailPage />}
             />
+            <Route
+              path="/exchanges/:eventId/reveal"
+              element={<RevealPage />}
+            />
+            <Route path="/reveal" element={<RevealPage />} />
             <Route path="/wishlist" element={<WishlistPage />} />
           </Route>
 
