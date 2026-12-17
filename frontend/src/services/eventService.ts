@@ -13,6 +13,7 @@ import type {
   GenerateDrawResponse,
   InviteLookupResult,
   MyAssignmentResponse,
+  MyAssignmentRevealResponse,
   PrivateWishlist,
   RegistrationStatus,
   UpdateExchangeInput,
@@ -198,6 +199,18 @@ export const eventService = {
       );
     }
     return localStore.getMyAssignment(user, eventId);
+  },
+
+  async getMyReveal(
+    user: AuthUser,
+    eventId: string
+  ): Promise<MyAssignmentRevealResponse> {
+    if (isApiConfigured()) {
+      return apiFetch<MyAssignmentRevealResponse>(
+        `/events/${encodeURIComponent(eventId)}/my-assignment`
+      );
+    }
+    return localStore.getMyReveal(user, eventId);
   },
 
   async getMyWishlist(

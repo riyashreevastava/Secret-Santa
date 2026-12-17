@@ -14,6 +14,7 @@ import type {
   GenerateDrawResponse,
   InviteLookupResult,
   MyAssignmentResponse,
+  MyAssignmentRevealResponse,
   PreviousYearPair,
   PrivateWishlist,
   RegistrationStatus,
@@ -1161,6 +1162,52 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
       return {
         assigned: Boolean(assignment),
         assignment,
+      };
+    },
+
+    getMyReveal(user: AuthUser, eventId: string): MyAssignmentRevealResponse {
+      const store = loadStore(storage, user);
+      const event = ensureEventMember(store, eventId, user.id);
+      const eventSummary = {
+        eventId: event.eventId,
+        name: event.name,
+        eventDate: event.eventDate,
+        minBudget: event.minBudget,
+        maxBudget: event.maxBudget,
+        currency: event.currency,
+        status: event.status,
+      };
+
+      const assignment =
+        store.assignments.find(
+          (a) => a.eventId === eventId && a.giverId === user.id
+        ) ?? null;
+
+      if (!assignment) {
+        return {
+          assigned: false,
+          event: eventSummary,
+          assignment: null,
+          recipientWishlist: null,
+        };
+      }
+
+      const recipientWishlist =
+        store.wishlists.find(
+          (w) => w.eventId === eventId && w.ownerId === assignment.recipientId
+        ) ?? emptyWishlist(eventId, assignment.recipientId);
+
+      return {
+        assigned: true,
+        event: eventSummary,
+        assignment: {
+          eventId,
+          recipientId: assignment.recipientId,
+          recipientName: assignment.recipientName,
+          assignedAt: assignment.assignedAt,
+          assignmentVersion: `${assignment.recipientId}:${assignment.assignedAt}`,
+        },
+        recipientWishlist,
       };
     },
 
