@@ -152,6 +152,14 @@ Resources:
             Method: GET
             Auth:
               Authorizer: CognitoJwtAuthorizer
+        UpdateMyAssignmentPurchase:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/my-assignment
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
         GetMyAssignment:
           Type: HttpApi
           Properties:
@@ -271,6 +279,14 @@ Resources:
           Properties:
             ApiId: !Ref SantaSyncApi
             Path: /events/{eventId}/draw
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ReassignDraw:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/reassign
             Method: POST
             Auth:
               Authorizer: CognitoJwtAuthorizer
