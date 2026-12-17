@@ -1,5 +1,6 @@
-"""API Gateway Lambda handler for generating confidential Secret Santa draws."""
+"""API Gateway Lambda handler for generating and rebalancing confidential Secret Santa draws."""
 
+import json
 from typing import Any
 
 import boto3
@@ -24,10 +25,25 @@ def _get_service() -> DrawService:
     return _SERVICE
 
 
+def _parse_body(event: dict[str, Any]) -> dict[str, Any]:
+    raw_body = event.get("body")
+    if not raw_body:
+        return {}
+    if isinstance(raw_body, dict):
+        return raw_body
+    try:
+        parsed = json.loads(raw_body)
+    except json.JSONDecodeError as exc:
+        raise EventServiceError("Request body must be valid JSON.") from exc
+    if not isinstance(parsed, dict):
+        raise EventServiceError("Request body must be a JSON object.")
+    return parsed
+
+
 def lambda_handler(
     event: dict[str, Any], context: Any, service: DrawService | None = None
 ) -> dict[str, Any]:
-    """Handle POST /events/{eventId}/draw without ever exposing assignment mappings."""
+    """Handle POST /events/{eventId}/draw and POST /events/{eventId}/reassign."""
     settings = get_settings()
     origin = settings.allowed_origin
     method = (
@@ -39,6 +55,7 @@ def lambda_handler(
     if method == "OPTIONS":
         return json_response(200, {"ok": True}, allowed_origin=origin)
 
+    raw_path = event.get("rawPath") or event.get("path") or ""
     path_params = event.get("pathParameters") or {}
     event_id = str(path_params.get("eventId", ""))
     svc = service or _get_service()
@@ -47,6 +64,21 @@ def lambda_handler(
         user = extract_request_user(event)
         if not event_id:
             return error_response(400, "eventId is required.", allowed_origin=origin)
+
+        body = _parse_body(event)
+
+        if method == "POST" and raw_path.endswith("/reassign"):
+            withdrawn_id = body.get("withdrawnParticipantId")
+            expected_version = body.get("expectedAssignmentVersion")
+            result = svc.handle_dropout_reassignment(
+                event_id=event_id,
+                caller=user,
+                withdrawn_user_id=str(withdrawn_id) if withdrawn_id else None,
+                expected_version=(
+                    int(expected_version) if expected_version is not None else None
+                ),
+            )
+            return json_response(200, result, allowed_origin=origin)
 
         if method == "POST":
             summary = svc.generate_draw(event_id, user)

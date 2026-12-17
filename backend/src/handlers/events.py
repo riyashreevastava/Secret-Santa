@@ -8,9 +8,11 @@ import boto3
 from common.auth import UnauthorizedError, extract_request_user
 from common.config import get_settings
 from common.responses import error_response, json_response
+from services.draw_service import DrawService
 from services.event_service import EventService, EventServiceError
 
 _SERVICE: EventService | None = None
+_DRAW_SERVICE: DrawService | None = None
 
 
 def _get_service() -> EventService:
@@ -22,6 +24,17 @@ def _get_service() -> EventService:
         )
         _SERVICE = EventService(table)
     return _SERVICE
+
+
+def _get_draw_service() -> DrawService:
+    global _DRAW_SERVICE
+    if _DRAW_SERVICE is None:
+        settings = get_settings()
+        table = boto3.resource("dynamodb", region_name=settings.aws_region).Table(
+            settings.dynamodb_table_name
+        )
+        _DRAW_SERVICE = DrawService(table)
+    return _DRAW_SERVICE
 
 
 def _parse_body(event: dict[str, Any]) -> dict[str, Any]:
@@ -40,7 +53,10 @@ def _parse_body(event: dict[str, Any]) -> dict[str, Any]:
 
 
 def lambda_handler(
-    event: dict[str, Any], context: Any, service: EventService | None = None
+    event: dict[str, Any],
+    context: Any,
+    service: EventService | None = None,
+    draw_service: DrawService | None = None,
 ) -> dict[str, Any]:
     """Route /events* API Gateway requests to EventService."""
     settings = get_settings()
@@ -94,11 +110,39 @@ def lambda_handler(
         participant_id = path_params.get("participantId")
 
         if event_id and participant_id and method == "PATCH":
+            next_status = str(body.get("registrationStatus", "")).strip().lower()
+            if next_status == "withdrawn":
+                detail = svc.get_exchange_detail(event_id, user.user_id)
+                if detail["event"].get("drawCompleted"):
+                    dsvc = draw_service or _get_draw_service()
+                    expected_ver = body.get("expectedAssignmentVersion")
+                    reassignment = dsvc.handle_dropout_reassignment(
+                        event_id=event_id,
+                        caller=user,
+                        withdrawn_user_id=participant_id,
+                        expected_version=(
+                            int(expected_ver)
+                            if expected_ver is not None
+                            else None
+                        ),
+                    )
+                    updated = svc.update_participant_status(
+                        event_id=event_id,
+                        organizer_id=user.user_id,
+                        target_user_id=participant_id,
+                        registration_status=next_status,
+                    )
+                    return json_response(
+                        200,
+                        {"participant": updated, "reassignment": reassignment},
+                        allowed_origin=origin,
+                    )
+
             updated = svc.update_participant_status(
                 event_id=event_id,
                 organizer_id=user.user_id,
                 target_user_id=participant_id,
-                registration_status=str(body.get("registrationStatus", "")),
+                registration_status=next_status,
             )
             return json_response(200, {"participant": updated}, allowed_origin=origin)
 

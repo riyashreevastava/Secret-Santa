@@ -75,6 +75,19 @@ def lambda_handler(
                 200, svc.get_my_reveal(event_id, user), allowed_origin=origin
             )
 
+        if method == "PATCH" and raw_path.endswith("/my-assignment"):
+            if "giftPurchased" not in body:
+                return error_response(
+                    400, "giftPurchased boolean is required.", allowed_origin=origin
+                )
+            return json_response(
+                200,
+                svc.mark_gift_purchased(
+                    event_id, user, bool(body.get("giftPurchased"))
+                ),
+                allowed_origin=origin,
+            )
+
         if method == "GET" and raw_path.endswith("/assignment"):
             return json_response(
                 200, svc.get_my_assignment(event_id, user), allowed_origin=origin
