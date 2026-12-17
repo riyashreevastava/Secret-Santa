@@ -34,14 +34,20 @@ Typography uses **Inter** with **Lucide** icons and responsive layouts across mo
 
 ## Getting Started
 
-1. Copy `.env.example` to `.env` (and `frontend/.env.local` if needed) and fill in AWS resource values.
-2. Install frontend dependencies and verify the build:
+1. **Local Demo Mode (No AWS setup required):**
    ```bash
    cd frontend
    npm install
-   npm run build
+   npm run dev
    ```
-3. Run backend tests (requires Python 3.12+ and pytest):
+2. **Connect to AWS (Cognito + API Gateway + DynamoDB + Amplify):**
+   Copy `.env.example` to `frontend/.env.local` and populate the CloudFormation outputs from `aws/template.yaml`. See [docs/aws-deployment.md](docs/aws-deployment.md) for SAM deployment instructions, Amplify SPA rewrites, and estimated AWS costs.
+3. **Run Tests & Build:**
+   ```bash
+   npm --prefix frontend test
+   npm --prefix frontend run build
+   ```
+4. **Run Backend Tests (requires Python 3.12+ and pytest):**
    ```bash
    cd backend
    pip install -r requirements-dev.txt
