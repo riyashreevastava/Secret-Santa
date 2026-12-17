@@ -153,6 +153,20 @@ export function ExchangeDetailPage() {
           }
         : prev
     );
+    const updatedRst = await eventService.getRestrictions(
+      user,
+      detail.event.eventId
+    );
+    setRestrictions(updatedRst);
+  }
+
+  async function handleGenerateDraw() {
+    if (!user || !detail) {
+      throw new Error("Exchange not loaded.");
+    }
+    const result = await eventService.generateDraw(user, detail.event.eventId);
+    await loadDetail();
+    return result;
   }
 
   async function handleRemoveParticipant(participantId: string) {
@@ -439,6 +453,7 @@ export function ExchangeDetailPage() {
             onAddExclusion={handleAddExclusion}
             onRemoveExclusion={handleRemoveExclusion}
             onUpdateRestrictionSettings={handleUpdateRestrictionSettings}
+            onGenerateDraw={handleGenerateDraw}
           />
         </div>
       ) : (
