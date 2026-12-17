@@ -1,0 +1,10 @@
+[
+  {
+    "eventId": "evt-winter-2026",
+    "name": "AWS Winter Hackathon Gift Exchange",
+    "organizerId": "usr-001",
+    "budgetUsd": 25,
+    "exchangeDate": "2026-12-24",
+    "status": "draft"
+  }
+]

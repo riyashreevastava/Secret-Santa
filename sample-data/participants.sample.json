@@ -1,0 +1,18 @@
+[
+  {
+    "participantId": "usr-001",
+    "eventId": "evt-winter-2026",
+    "displayName": "Avery Chen",
+    "email": "avery@example.com",
+    "preferences": ["Specialty coffee", "Mechanical keyboards", "Cozy socks"],
+    "excludedParticipantIds": []
+  },
+  {
+    "participantId": "usr-002",
+    "eventId": "evt-winter-2026",
+    "displayName": "Jordan Patel",
+    "email": "jordan@example.com",
+    "preferences": ["Pour-over kettle", "Sci-fi paperbacks", "Matcha"],
+    "excludedParticipantIds": []
+  }
+]
