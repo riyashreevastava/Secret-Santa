@@ -8,6 +8,11 @@ from boto3.dynamodb.conditions import Key
 
 from common.auth import RequestUser
 from services.event_service import EventServiceError
+from services.matching_engine import (
+    MatchingError,
+    filter_active_participants,
+    generate_secret_santa_matching,
+)
 
 VALID_RESTRICTION_CATEGORIES = {
     "excluded_pair",
@@ -36,95 +41,27 @@ def _clean_exclusion(item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _build_blocked_pairs(
-    exclusions: list[dict[str, Any]],
-    previous_year_pairs: list[dict[str, str]],
-    exclude_previous_year: bool,
-) -> dict[str, set[str]]:
-    blocked: dict[str, set[str]] = {}
-
-    def add_edge(src: str, dst: str) -> None:
-        blocked.setdefault(src, set()).add(dst)
-
-    for rule in exclusions:
-        src = rule["sourceParticipantId"]
-        dst = rule["targetParticipantId"]
-        add_edge(src, dst)
-        if rule.get("direction") == "mutual":
-            add_edge(dst, src)
-
-    if exclude_previous_year:
-        for pair in previous_year_pairs:
-            giver = str(pair.get("giverId", "")).strip()
-            recipient = str(pair.get("recipientId", "")).strip()
-            if giver and recipient:
-                add_edge(giver, recipient)
-
-    return blocked
-
-
 def evaluate_restriction_feasibility(
     participant_ids: list[str],
     exclusions: list[dict[str, Any]],
     previous_year_pairs: list[dict[str, str]],
     exclude_previous_year: bool,
 ) -> dict[str, Any]:
-    """Validate whether every participant has eligible targets and a valid cycle exists."""
-    count = len(participant_ids)
-    if count < 2:
-        return {
-            "feasible": False,
-            "warnings": ["At least 2 participants are required for matching."],
-        }
-
-    blocked = _build_blocked_pairs(
-        exclusions, previous_year_pairs, exclude_previous_year
-    )
-    warnings: list[str] = []
-
-    allowed_map: dict[str, list[str]] = {}
-    for giver in participant_ids:
-        giver_blocked = blocked.get(giver, set())
-        allowed = [
-            target
-            for target in participant_ids
-            if target != giver and target not in giver_blocked
-        ]
-        allowed_map[giver] = allowed
-        if not allowed:
-            warnings.append(
-                f"Participant {giver} has no eligible recipients left under current restrictions."
-            )
-
-    if warnings:
-        return {"feasible": False, "warnings": warnings}
-
-    # Check if at least one valid derangement exists via bounded backtracking
-    if count <= 30:
-        ordered = sorted(participant_ids, key=lambda pid: len(allowed_map[pid]))
-        used_recipients: set[str] = set()
-
-        def can_assign(idx: int) -> bool:
-            if idx == len(ordered):
-                return True
-            giver = ordered[idx]
-            for recipient in allowed_map[giver]:
-                if recipient not in used_recipients:
-                    used_recipients.add(recipient)
-                    if can_assign(idx + 1):
-                        return True
-                    used_recipients.remove(recipient)
-            return False
-
-        if not can_assign(0):
-            return {
-                "feasible": False,
-                "warnings": [
-                    "Current exclusions leave no valid Secret Santa assignment combination."
-                ],
-            }
-
-    return {"feasible": True, "warnings": []}
+    """Validate whether a complete bipartite Secret Santa matching exists."""
+    synthetic_participants = [
+        {"userId": pid, "registrationStatus": "confirmed"} for pid in participant_ids
+    ]
+    try:
+        generate_secret_santa_matching(
+            participants=synthetic_participants,
+            exclusions=exclusions,
+            previous_year_pairs=previous_year_pairs,
+            exclude_previous_year=exclude_previous_year,
+            seed=0,
+        )
+        return {"feasible": True, "warnings": []}
+    except MatchingError as exc:
+        return {"feasible": False, "warnings": [str(exc)]}
 
 
 class RestrictionService:
@@ -155,7 +92,8 @@ class RestrictionService:
             KeyConditionExpression=Key("PK").eq(f"EVENT#{event_id}")
             & Key("SK").begins_with("PARTICIPANT#")
         )
-        return [row["userId"] for row in resp.get("Items", [])]
+        active = filter_active_participants(resp.get("Items", []))
+        return [row["userId"] for row in active]
 
     def _get_settings_item(self, event_id: str) -> dict[str, Any]:
         resp = self._table.get_item(

@@ -12,7 +12,7 @@ from common.auth import RequestUser
 
 VALID_CURRENCIES = {"INR", "USD", "EUR", "GBP"}
 VALID_EVENT_STATUSES = {"upcoming", "active", "closed", "completed"}
-VALID_REGISTRATION_STATUSES = {"confirmed", "pending"}
+VALID_REGISTRATION_STATUSES = {"confirmed", "pending", "withdrawn"}
 INVITE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
@@ -72,6 +72,9 @@ def _clean_event_payload(item: dict[str, Any]) -> dict[str, Any]:
         "status": item.get("status", "upcoming"),
         "organizerId": item["organizerId"],
         "organizerName": item.get("organizerName", ""),
+        "drawCompleted": bool(item.get("drawCompleted", False)),
+        "drawCompletedAt": item.get("drawCompletedAt", ""),
+        "matchedParticipantCount": int(item.get("matchedParticipantCount", 0)),
         "createdAt": item.get("createdAt", ""),
         "updatedAt": item.get("updatedAt", ""),
     }
