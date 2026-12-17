@@ -2,7 +2,7 @@ export type CurrencyCode = "INR" | "USD" | "EUR" | "GBP";
 
 export type EventStatus = "upcoming" | "active" | "closed" | "completed";
 
-export type RegistrationStatus = "confirmed" | "pending";
+export type RegistrationStatus = "confirmed" | "pending" | "withdrawn";
 
 export type ParticipantRole = "organizer" | "participant";
 
@@ -23,8 +23,20 @@ export interface ExchangeEvent {
   organizerId: string;
   organizerName: string;
   userRole?: ParticipantRole;
+  drawCompleted?: boolean;
+  drawCompletedAt?: string;
+  matchedParticipantCount?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface GenerateDrawResponse {
+  drawCompleted: boolean;
+  drawCompletedAt: string;
+  matchedParticipantCount: number;
+  excludedWithdrawnCount: number;
+  eventStatus: EventStatus;
+  message: string;
 }
 
 export interface ExchangeParticipant {
