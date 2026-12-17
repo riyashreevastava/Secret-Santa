@@ -25,6 +25,7 @@ import { useAuth } from "../context/AuthContext";
 import { eventService } from "../services/eventService";
 import type {
   AddExclusionInput,
+  DropoutReassignmentResponse,
   ExchangeDetail,
   ExchangeRestrictions,
   MyAssignmentResponse,
@@ -165,6 +166,22 @@ export function ExchangeDetailPage() {
       throw new Error("Exchange not loaded.");
     }
     const result = await eventService.generateDraw(user, detail.event.eventId);
+    await loadDetail();
+    return result;
+  }
+
+  async function handleReassignAfterDropout(
+    withdrawnParticipantId?: string
+  ): Promise<DropoutReassignmentResponse> {
+    if (!user || !detail) {
+      throw new Error("Exchange not loaded.");
+    }
+    const result = await eventService.reassignAfterDropout(
+      user,
+      detail.event.eventId,
+      withdrawnParticipantId,
+      detail.event.assignmentVersion
+    );
     await loadDetail();
     return result;
   }
@@ -463,6 +480,7 @@ export function ExchangeDetailPage() {
             onRemoveExclusion={handleRemoveExclusion}
             onUpdateRestrictionSettings={handleUpdateRestrictionSettings}
             onGenerateDraw={handleGenerateDraw}
+            onReassignAfterDropout={handleReassignAfterDropout}
           />
         </div>
       ) : (

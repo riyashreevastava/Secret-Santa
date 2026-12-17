@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
   Calendar,
+  CheckCircle2,
   Gift,
   Lock,
   RefreshCw,
   ShieldCheck,
+  ShoppingBag,
   Wallet,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -48,6 +51,7 @@ export function RevealPage() {
 
   const [loadingExchanges, setLoadingExchanges] = useState(true);
   const [loadingReveal, setLoadingReveal] = useState(false);
+  const [updatingPurchase, setUpdatingPurchase] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -154,6 +158,37 @@ export function RevealPage() {
     setIsRevealed(false);
   }, []);
 
+  async function handleTogglePurchased() {
+    if (!user || !selectedEventId || !revealData?.assignment) {
+      return;
+    }
+    const nextPurchased = !Boolean(revealData.assignment.giftPurchased);
+    setUpdatingPurchase(true);
+    setError("");
+    try {
+      await eventService.markGiftPurchased(user, selectedEventId, nextPurchased);
+      setRevealData((prev) =>
+        prev && prev.assignment
+          ? {
+              ...prev,
+              assignment: {
+                ...prev.assignment,
+                giftPurchased: nextPurchased,
+              },
+            }
+          : prev
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Could not update gift purchase status."
+      );
+    } finally {
+      setUpdatingPurchase(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -251,8 +286,37 @@ export function RevealPage() {
         </SectionCard>
       )}
 
+      {/* Draw Blocked State (Intervention Required) */}
+      {!loadingReveal && revealData && revealData.drawBlocked && (
+        <div className="rounded-3xl border border-burgundy/40 bg-burgundy/10 p-8 text-center shadow-sm">
+          <div className="mx-auto max-w-lg space-y-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-burgundy text-gold">
+              <AlertTriangle className="h-6 w-6" />
+            </div>
+            <h2 className="text-xl font-bold text-burgundy-900">
+              Draw Paused — Organizer Intervention Required
+            </h2>
+            <p className="text-sm text-forest/85">
+              {revealData.drawBlockedReason ||
+                "A participant withdrew and no valid automatic reassignment was possible under the current restrictions. Active assignment viewing is paused until the organizer resolves the constraint."}
+            </p>
+            <div className="flex flex-wrap justify-center gap-3 pt-2">
+              <Link
+                to={`/exchanges/${revealData.event.eventId}`}
+                className="rounded-xl bg-forest px-4 py-2 text-sm font-semibold text-gold hover:bg-forest-800"
+              >
+                Open Exchange Room
+              </Link>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* No Assignment Yet State */}
-      {!loadingReveal && revealData && !revealData.assigned && (
+      {!loadingReveal &&
+        revealData &&
+        !revealData.drawBlocked &&
+        !revealData.assigned && (
         <div className="relative overflow-hidden rounded-3xl border border-gold/40 bg-cream-100 p-8 text-center shadow-sm">
           <FestiveSnowfall />
           <div className="relative mx-auto max-w-md space-y-4">
@@ -344,12 +408,35 @@ export function RevealPage() {
                   <div className="rounded-2xl border border-gold/40 bg-cream-100 p-4 shadow-sm">
                     <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-forest">
                       <ShieldCheck className="h-3.5 w-3.5 text-gold-600" />
-                      Privacy Active
+                      Gift Status &amp; Privacy
                     </p>
                     <p className="mt-1.5 text-xs leading-relaxed text-forest/80">
-                      Only you can see this match. Your own gift giver and all
-                      other pairings are never disclosed.
+                      Only you can see this match. Marking your gift as purchased
+                      protects it from automatic reassignment if someone drops out.
                     </p>
+                    <button
+                      type="button"
+                      disabled={updatingPurchase}
+                      onClick={handleTogglePurchased}
+                      className={[
+                        "mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60",
+                        revealData.assignment.giftPurchased
+                          ? "bg-forest text-gold"
+                          : "border border-burgundy/40 bg-burgundy/10 text-burgundy hover:bg-burgundy hover:text-cream",
+                      ].join(" ")}
+                    >
+                      {revealData.assignment.giftPurchased ? (
+                        <>
+                          <CheckCircle2 className="h-4 w-4" />
+                          <span>Gift Purchased (Protected)</span>
+                        </>
+                      ) : (
+                        <>
+                          <ShoppingBag className="h-4 w-4" />
+                          <span>Mark Gift as Purchased</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
 
