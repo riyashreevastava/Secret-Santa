@@ -1,0 +1,300 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: SantaSync - Intelligent Secret Santa Platform (Initial Infrastructure Skeleton)
+
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 15
+    MemorySize: 256
+    CodeUri: ../backend/src
+    Environment:
+      Variables:
+        STAGE: !Ref StageName
+        DYNAMODB_TABLE_NAME: !Ref SantaSyncTable
+        COGNITO_USER_POOL_ID: !Ref SantaSyncUserPool
+        ALLOWED_ORIGIN: "*"
+
+Resources:
+  SantaSyncApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref StageName
+      Auth:
+        Authorizers:
+          CognitoJwtAuthorizer:
+            IdentitySource: "$request.header.Authorization"
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${SantaSyncUserPool}"
+              audience:
+                - !Ref SantaSyncUserPoolClient
+      CorsConfiguration:
+        AllowOrigins:
+          - "*"
+        AllowHeaders:
+          - Content-Type
+          - Authorization
+        AllowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+          - OPTIONS
+
+  HealthCheckFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.health.lambda_handler
+      Events:
+        HealthGet:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /health
+            Method: GET
+
+  EventsApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.events.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SantaSyncTable
+      Events:
+        ListEvents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CreateEvent:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        LookupInvite:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/lookup
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        JoinEvent:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/join
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetEventDetail:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        UpdateEvent:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}
+            Method: PUT
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        UpdateParticipantStatus:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/participants/{participantId}
+            Method: PATCH
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        RemoveParticipant:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/participants/{participantId}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
+  WishlistsApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.wishlists.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SantaSyncTable
+      Events:
+        GetMyAssignment:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/assignment
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        ForbidAllAssignments:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/assignments
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetMyWishlist:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/wishlists/me
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        UpdateMyPreferences:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/wishlists/me
+            Method: PUT
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        AddWishlistItem:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/wishlists/me/items
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        UpdateWishlistItem:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/wishlists/me/items/{itemId}
+            Method: PUT
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        DeleteWishlistItem:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/wishlists/me/items/{itemId}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetAuthorizedWishlist:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/wishlists/{ownerId}
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
+  RestrictionsApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.restrictions.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SantaSyncTable
+      Events:
+        GetRestrictions:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/restrictions
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        UpdateRestrictionSettings:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/restrictions/settings
+            Method: PUT
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        AddExclusion:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/restrictions
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        RemoveExclusion:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/restrictions/{restrictionId}
+            Method: DELETE
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
+  SantaSyncTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub SantaSyncTable-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+
+  SantaSyncUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub SantaSyncUsers-${StageName}
+      AutoVerifiedAttributes:
+        - email
+      UsernameAttributes:
+        - email
+
+  SantaSyncUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub SantaSyncWebClient-${StageName}
+      UserPoolId: !Ref SantaSyncUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+Outputs:
+  ApiEndpoint:
+    Description: Base URL of the SantaSync HTTP API
+    Value: !Sub "https://${SantaSyncApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+  DynamoDBTableName:
+    Description: DynamoDB table name
+    Value: !Ref SantaSyncTable
+  CognitoUserPoolId:
+    Description: Cognito User Pool ID
+    Value: !Ref SantaSyncUserPool
+  CognitoUserPoolClientId:
+    Description: Cognito App Client ID
+    Value: !Ref SantaSyncUserPoolClient
