@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --test ../tests/frontend/events.test.ts ../tests/frontend/wishlists_restrictions.test.ts"
   },
   "dependencies": {
     "aws-amplify": "^6.12.0",
