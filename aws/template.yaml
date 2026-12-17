@@ -144,6 +144,14 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref SantaSyncTable
       Events:
+        GetMyAssignmentReveal:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/my-assignment
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
         GetMyAssignment:
           Type: HttpApi
           Properties:
