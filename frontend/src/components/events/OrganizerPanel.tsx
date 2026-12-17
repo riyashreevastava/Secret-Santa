@@ -1,8 +1,10 @@
 import { useState, type FormEvent } from "react";
 import {
+  AlertTriangle,
   CheckCircle2,
   Lock,
   Plus,
+  RefreshCw,
   Save,
   Settings,
   Shuffle,
@@ -15,6 +17,7 @@ import {
 import type {
   AddExclusionInput,
   CurrencyCode,
+  DropoutReassignmentResponse,
   EventStatus,
   ExchangeEvent,
   ExchangeParticipant,
@@ -47,6 +50,9 @@ interface OrganizerPanelProps {
     input: UpdateRestrictionSettingsInput
   ) => Promise<void>;
   onGenerateDraw: () => Promise<GenerateDrawResponse>;
+  onReassignAfterDropout: (
+    withdrawnParticipantId?: string
+  ) => Promise<DropoutReassignmentResponse>;
 }
 
 const CURRENCIES: CurrencyCode[] = ["INR", "USD", "EUR", "GBP"];
@@ -71,6 +77,7 @@ export function OrganizerPanel({
   onRemoveExclusion,
   onUpdateRestrictionSettings,
   onGenerateDraw,
+  onReassignAfterDropout,
 }: OrganizerPanelProps) {
   const [name, setName] = useState(event.name);
   const [description, setDescription] = useState(event.description);
@@ -90,6 +97,7 @@ export function OrganizerPanel({
 
   const [saving, setSaving] = useState(false);
   const [drawing, setDrawing] = useState(false);
+  const [rebalancing, setRebalancing] = useState(false);
   const [confirmDraw, setConfirmDraw] = useState(false);
   const [busyParticipantId, setBusyParticipantId] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
@@ -185,11 +193,19 @@ export function OrganizerPanel({
     setFeedback(null);
     setBusyParticipantId(participant.participantId);
     try {
-      await onUpdateParticipantStatus(participant.participantId, nextStatus);
-      setFeedback({
-        variant: "success",
-        message: `Updated ${participant.displayName}'s registration status to ${nextStatus}.`,
-      });
+      if (nextStatus === "withdrawn" && drawAlreadyCompleted) {
+        const res = await onReassignAfterDropout(participant.participantId);
+        setFeedback({
+          variant: res.reassigned ? "success" : "error",
+          message: res.message,
+        });
+      } else {
+        await onUpdateParticipantStatus(participant.participantId, nextStatus);
+        setFeedback({
+          variant: "success",
+          message: `Updated ${participant.displayName}'s registration status to ${nextStatus}.`,
+        });
+      }
     } catch (err) {
       setFeedback({
         variant: "error",
@@ -200,6 +216,28 @@ export function OrganizerPanel({
       });
     } finally {
       setBusyParticipantId(null);
+    }
+  }
+
+  async function handleManualReassign() {
+    setFeedback(null);
+    setRebalancing(true);
+    try {
+      const res = await onReassignAfterDropout();
+      setFeedback({
+        variant: res.reassigned ? "success" : "error",
+        message: res.message,
+      });
+    } catch (err) {
+      setFeedback({
+        variant: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Could not rebalance assignments.",
+      });
+    } finally {
+      setRebalancing(false);
     }
   }
 
@@ -269,14 +307,111 @@ export function OrganizerPanel({
           </div>
 
           {drawAlreadyCompleted ? (
-            <AlertBanner
-              variant="success"
-              message={`Draw completed${
-                event.drawCompletedAt
-                  ? ` on ${formatDisplayDate(event.drawCompletedAt)}`
-                  : ""
-              }. Duplicate draws are locked.`}
-            />
+            <div className="space-y-4">
+              {event.drawBlocked ? (
+                <div className="space-y-3 rounded-2xl border border-burgundy/50 bg-burgundy/10 p-4 text-sm">
+                  <div className="flex items-start gap-2.5 text-burgundy-900">
+                    <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+                    <div>
+                      <p className="font-bold">
+                        Organizer Intervention Required — Draw Blocked
+                      </p>
+                      <p className="mt-1 text-xs text-forest/85">
+                        {event.drawBlockedReason ||
+                          "No valid automatic reassignment existed after a withdrawal. The prior draw has been preserved and paused from active use."}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <p className="text-xs text-forest/75">
+                      Adjust exclusion rules below or add a replacement
+                      participant, then retry reassignment.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={rebalancing}
+                      onClick={handleManualReassign}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-burgundy px-4 py-2 text-xs font-semibold text-cream hover:bg-burgundy-700 disabled:opacity-60"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5 text-gold" />
+                      <span>
+                        {rebalancing ? "Rebalancing..." : "Retry Reassignment"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <AlertBanner
+                    variant="success"
+                    message={`Draw completed${
+                      event.drawCompletedAt
+                        ? ` on ${formatDisplayDate(event.drawCompletedAt)}`
+                        : ""
+                    } (v${event.assignmentVersion || 1}). Duplicate draws are locked.`}
+                  />
+                  <button
+                    type="button"
+                    disabled={rebalancing}
+                    onClick={handleManualReassign}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-forest/30 bg-cream px-3.5 py-2 text-xs font-semibold text-forest hover:bg-cream-200 disabled:opacity-60"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>
+                      {rebalancing
+                        ? "Rebalancing..."
+                        : "Rebalance Active Matches"}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {event.reassignmentStats && (
+                <div className="space-y-3 rounded-2xl border border-gold/40 bg-cream p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold uppercase tracking-wider text-forest">
+                      Anonymous Dropout Reassignment Statistics
+                    </p>
+                    <span className="rounded-full bg-forest px-2.5 py-0.5 text-[11px] font-semibold text-gold">
+                      Strategy:{" "}
+                      {event.reassignmentStats.strategy === "direct"
+                        ? "Direct Reassignment"
+                        : event.reassignmentStats.strategy ===
+                            "min_cost_matching"
+                          ? "Min-Cost Bipartite Matching"
+                          : "Blocked (Preserved)"}
+                    </span>
+                  </div>
+                  <div className="grid gap-3 text-xs sm:grid-cols-4">
+                    <div className="rounded-xl border border-gold/25 bg-cream-100 p-3">
+                      <p className="text-forest/65">Preservation</p>
+                      <p className="mt-0.5 text-lg font-bold text-forest">
+                        {event.reassignmentStats.assignmentPreservationPercent}%
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-gold/25 bg-cream-100 p-3">
+                      <p className="text-forest/65">Unchanged / Changed</p>
+                      <p className="mt-0.5 text-base font-bold text-forest">
+                        {event.reassignmentStats.unchangedAssignmentsCount} /{" "}
+                        {event.reassignmentStats.changedAssignmentsCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-gold/25 bg-cream-100 p-3">
+                      <p className="text-forest/65">Purchased Preserved</p>
+                      <p className="mt-0.5 text-base font-bold text-forest">
+                        {event.reassignmentStats.purchasedGiftsPreservedCount}
+                      </p>
+                    </div>
+                    <div className="rounded-xl border border-gold/25 bg-cream-100 p-3">
+                      <p className="text-forest/65">Affected Notified</p>
+                      <p className="mt-0.5 text-base font-bold text-burgundy">
+                        {event.reassignmentStats.notifiedParticipantsCount}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-xs text-forest/75">
