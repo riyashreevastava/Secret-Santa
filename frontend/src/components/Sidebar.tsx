@@ -22,6 +22,7 @@ interface SidebarProps {
 const SIDEBAR_LINKS = [
   { to: "/", label: "Overview", icon: Home, end: true },
   { to: "/exchanges", label: "Dashboard & Exchanges", icon: Users, end: true },
+  { to: "/reveal", label: "Secret Santa Reveal", icon: Sparkles, end: true },
   { to: "/exchanges/create", label: "Create Exchange", icon: PlusCircle, end: true },
   { to: "/exchanges/join", label: "Join Exchange", icon: UserPlus, end: true },
   { to: "/wishlist", label: "Wishlist", icon: ListChecks, end: true },

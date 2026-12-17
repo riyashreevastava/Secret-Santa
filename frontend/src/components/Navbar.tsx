@@ -16,6 +16,7 @@ interface NavbarProps {
 const NAV_ITEMS = [
   { to: "/", label: "Overview", end: true },
   { to: "/exchanges", label: "Dashboard", end: false },
+  { to: "/reveal", label: "Reveal", end: false },
   { to: "/wishlist", label: "Wishlist", end: false },
 ] as const;
 
