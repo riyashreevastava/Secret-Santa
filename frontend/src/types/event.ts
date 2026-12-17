@@ -151,6 +151,31 @@ export interface MyAssignmentResponse {
   assignment: ConfidentialAssignment | null;
 }
 
+export interface RevealEventSummary {
+  eventId: string;
+  name: string;
+  eventDate: string;
+  minBudget: number;
+  maxBudget: number;
+  currency: CurrencyCode;
+  status: EventStatus;
+}
+
+export interface RevealAssignmentInfo {
+  eventId: string;
+  recipientId: string;
+  recipientName: string;
+  assignedAt: string;
+  assignmentVersion: string;
+}
+
+export interface MyAssignmentRevealResponse {
+  assigned: boolean;
+  event: RevealEventSummary;
+  assignment: RevealAssignmentInfo | null;
+  recipientWishlist: PrivateWishlist | null;
+}
+
 export type RestrictionDirection = "one-way" | "mutual";
 
 export type RestrictionCategory =
