@@ -10,6 +10,7 @@ import type {
   ExchangeEvent,
   ExchangeParticipant,
   ExchangeRestrictions,
+  GenerateDrawResponse,
   InviteLookupResult,
   MyAssignmentResponse,
   PrivateWishlist,
@@ -366,5 +367,20 @@ export const eventService = {
       );
     }
     return localStore.removeExclusion(user, eventId, restrictionId);
+  },
+
+  async generateDraw(
+    user: AuthUser,
+    eventId: string
+  ): Promise<GenerateDrawResponse> {
+    if (isApiConfigured()) {
+      return apiFetch<GenerateDrawResponse>(
+        `/events/${encodeURIComponent(eventId)}/draw`,
+        {
+          method: "POST",
+        }
+      );
+    }
+    return localStore.generateDraw(user, eventId);
   },
 };

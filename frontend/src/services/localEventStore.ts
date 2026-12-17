@@ -11,6 +11,7 @@ import type {
   ExchangeParticipant,
   ExchangeRestrictions,
   ExclusionRule,
+  GenerateDrawResponse,
   InviteLookupResult,
   MyAssignmentResponse,
   PreviousYearPair,
@@ -131,6 +132,33 @@ function buildSeedState(user?: AuthUser | null): LocalStoreState {
       status: "active",
       organizerId: ownerId,
       organizerName: ownerName,
+      drawCompleted: true,
+      drawCompletedAt: nowIso,
+      matchedParticipantCount: 3,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    },
+    {
+      eventId: "evt-team-ready",
+      name: "Cloud Builders Secret Santa",
+      description:
+        "Ready-to-draw organizer exchange with active participants and a withdrawn member.",
+      eventDate: offsetDaysIso(12),
+      registrationDeadline: offsetDaysIso(3),
+      minBudget: 500,
+      maxBudget: 2000,
+      currency: "INR",
+      participantLimit: 12,
+      participantCount: 5,
+      rules: [
+        "No self-assignment",
+        "Withdrawn members are excluded from the draw",
+      ],
+      inviteCode: "TEAM-2026",
+      status: "upcoming",
+      organizerId: ownerId,
+      organizerName: ownerName,
+      drawCompleted: false,
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -260,6 +288,51 @@ function buildSeedState(user?: AuthUser | null): LocalStoreState {
       email: ownerEmail,
       role: "organizer",
       registrationStatus: "confirmed",
+      joinedAt: nowIso,
+    },
+    {
+      participantId: ownerId,
+      eventId: "evt-team-ready",
+      displayName: ownerName,
+      email: ownerEmail,
+      role: "organizer",
+      registrationStatus: "confirmed",
+      joinedAt: nowIso,
+    },
+    {
+      participantId: "demo-usr-002",
+      eventId: "evt-team-ready",
+      displayName: "Jordan Patel",
+      email: "jordan@example.com",
+      role: "participant",
+      registrationStatus: "confirmed",
+      joinedAt: nowIso,
+    },
+    {
+      participantId: "demo-usr-003",
+      eventId: "evt-team-ready",
+      displayName: "Riya Sharma",
+      email: "riya@example.com",
+      role: "participant",
+      registrationStatus: "confirmed",
+      joinedAt: nowIso,
+    },
+    {
+      participantId: "demo-usr-004",
+      eventId: "evt-team-ready",
+      displayName: "Kabir Verma",
+      email: "kabir@example.com",
+      role: "participant",
+      registrationStatus: "confirmed",
+      joinedAt: nowIso,
+    },
+    {
+      participantId: "demo-usr-005",
+      eventId: "evt-team-ready",
+      displayName: "Neha Kulkarni",
+      email: "neha@example.com",
+      role: "participant",
+      registrationStatus: "withdrawn",
       joinedAt: nowIso,
     },
     {
@@ -547,19 +620,19 @@ function cleanStringList(values: string[] | undefined): string[] {
   return cleaned;
 }
 
-export function evaluateRestrictionFeasibility(
-  participantIds: string[],
+function shuffleInPlace<T>(items: T[]): T[] {
+  for (let i = items.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
+function buildBlockedPairsMap(
   exclusions: ExclusionRule[],
   previousYearPairs: PreviousYearPair[],
   excludePreviousYear: boolean
-): RestrictionFeasibility {
-  if (participantIds.length < 2) {
-    return {
-      feasible: false,
-      warnings: ["At least 2 participants are required for matching."],
-    };
-  }
-
+): Map<string, Set<string>> {
   const blocked = new Map<string, Set<string>>();
   const addEdge = (src: string, dst: string) => {
     if (!blocked.has(src)) {
@@ -579,58 +652,124 @@ export function evaluateRestrictionFeasibility(
       addEdge(pair.giverId, pair.recipientId);
     }
   }
+  return blocked;
+}
 
-  const warnings: string[] = [];
-  const allowedMap = new Map<string, string[]>();
+function findAugmentingPath(
+  giver: string,
+  adjacency: Map<string, string[]>,
+  visitedRecipients: Set<string>,
+  recipientToGiver: Map<string, string>
+): boolean {
+  for (const recipient of adjacency.get(giver) ?? []) {
+    if (visitedRecipients.has(recipient)) {
+      continue;
+    }
+    visitedRecipients.add(recipient);
+    const currentGiver = recipientToGiver.get(recipient);
+    if (
+      currentGiver === undefined ||
+      findAugmentingPath(currentGiver, adjacency, visitedRecipients, recipientToGiver)
+    ) {
+      recipientToGiver.set(recipient, giver);
+      return true;
+    }
+  }
+  return false;
+}
+
+export function generateSecretSantaMatching(
+  participantIds: string[],
+  exclusions: ExclusionRule[],
+  previousYearPairs: PreviousYearPair[],
+  excludePreviousYear: boolean
+): Map<string, string> {
+  if (participantIds.length < 2) {
+    throw new Error(
+      "At least 2 active (non-withdrawn) participants are required to generate a draw."
+    );
+  }
+
+  const blocked = buildBlockedPairsMap(
+    exclusions,
+    previousYearPairs,
+    excludePreviousYear
+  );
+  const adjacency = new Map<string, string[]>();
+
   for (const giver of participantIds) {
     const giverBlocked = blocked.get(giver) ?? new Set<string>();
-    const allowed = participantIds.filter(
+    const eligible = participantIds.filter(
       (target) => target !== giver && !giverBlocked.has(target)
     );
-    allowedMap.set(giver, allowed);
-    if (allowed.length === 0) {
-      warnings.push(
-        `Participant ${giver} has no eligible recipients left under current restrictions.`
+    if (eligible.length === 0) {
+      throw new Error(
+        `No complete valid matching exists: participant ${giver} has no eligible recipients.`
+      );
+    }
+    adjacency.set(giver, shuffleInPlace([...eligible]));
+  }
+
+  const givers = shuffleInPlace([...participantIds]);
+  const recipientToGiver = new Map<string, string>();
+  for (const giver of givers) {
+    const visited = new Set<string>();
+    if (!findAugmentingPath(giver, adjacency, visited, recipientToGiver)) {
+      throw new Error(
+        "No complete valid Secret Santa matching exists under the current exclusions."
       );
     }
   }
 
-  if (warnings.length > 0) {
-    return { feasible: false, warnings };
+  const assignments = new Map<string, string>();
+  for (const [recipient, giver] of recipientToGiver.entries()) {
+    assignments.set(giver, recipient);
   }
 
-  if (participantIds.length <= 30) {
-    const ordered = [...participantIds].sort(
-      (a, b) => (allowedMap.get(a)?.length ?? 0) - (allowedMap.get(b)?.length ?? 0)
-    );
-    const used = new Set<string>();
-    const canAssign = (idx: number): boolean => {
-      if (idx === ordered.length) {
-        return true;
-      }
-      const giver = ordered[idx];
-      for (const target of allowedMap.get(giver) ?? []) {
-        if (!used.has(target)) {
-          used.add(target);
-          if (canAssign(idx + 1)) {
-            return true;
-          }
-          used.delete(target);
-        }
-      }
-      return false;
-    };
-    if (!canAssign(0)) {
-      return {
-        feasible: false,
-        warnings: [
-          "Current exclusions leave no valid Secret Santa assignment combination.",
-        ],
-      };
+  const activeSet = new Set(participantIds);
+  const uniqueRecipients = new Set(assignments.values());
+  if (
+    assignments.size !== participantIds.length ||
+    uniqueRecipients.size !== participantIds.length
+  ) {
+    throw new Error("Invalid matching: duplicate or missing gift recipients.");
+  }
+  for (const [giver, recipient] of assignments.entries()) {
+    if (!activeSet.has(giver) || !activeSet.has(recipient) || giver === recipient) {
+      throw new Error("Invalid matching: self-assignment detected.");
+    }
+    if (blocked.get(giver)?.has(recipient)) {
+      throw new Error("Invalid matching: prohibited pair violated.");
     }
   }
 
-  return { feasible: true, warnings: [] };
+  return assignments;
+}
+
+export function evaluateRestrictionFeasibility(
+  participantIds: string[],
+  exclusions: ExclusionRule[],
+  previousYearPairs: PreviousYearPair[],
+  excludePreviousYear: boolean
+): RestrictionFeasibility {
+  try {
+    generateSecretSantaMatching(
+      participantIds,
+      exclusions,
+      previousYearPairs,
+      excludePreviousYear
+    );
+    return { feasible: true, warnings: [] };
+  } catch (err) {
+    return {
+      feasible: false,
+      warnings: [
+        err instanceof Error
+          ? err.message
+          : "No complete valid matching exists under current exclusions.",
+      ],
+    };
+  }
 }
 
 function generateUniqueInviteCode(existingCodes: Set<string>): string {
@@ -1227,7 +1366,10 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
       };
       const exclusions = store.exclusions.filter((r) => r.eventId === eventId);
       const participantIds = store.participants
-        .filter((p) => p.eventId === eventId)
+        .filter(
+          (p) =>
+            p.eventId === eventId && p.registrationStatus !== "withdrawn"
+        )
         .map((p) => p.participantId);
 
       return {
@@ -1405,6 +1547,95 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
       }
       saveStore(store, storage);
       return this.getRestrictions(user, eventId);
+    },
+
+    generateDraw(user: AuthUser, eventId: string): GenerateDrawResponse {
+      const store = loadStore(storage, user);
+      const eventIndex = store.events.findIndex((e) => e.eventId === eventId);
+      if (eventIndex === -1) {
+        throw new Error("Exchange not found.");
+      }
+      const event = store.events[eventIndex];
+      if (event.organizerId !== user.id) {
+        throw new Error(
+          "Only the exchange organizer can generate the Secret Santa draw."
+        );
+      }
+      if (event.status === "completed") {
+        throw new Error("Cannot generate a draw for a completed exchange.");
+      }
+      if (
+        event.drawCompleted ||
+        store.assignments.some((a) => a.eventId === eventId)
+      ) {
+        throw new Error("Draw has already been generated for this exchange.");
+      }
+
+      const allParticipants = store.participants.filter(
+        (p) => p.eventId === eventId
+      );
+      const activeParticipants = allParticipants.filter(
+        (p) => p.registrationStatus !== "withdrawn"
+      );
+      const excludedWithdrawnCount =
+        allParticipants.length - activeParticipants.length;
+
+      const activeIds = activeParticipants.map((p) => p.participantId);
+      const exclusions = store.exclusions.filter((r) => r.eventId === eventId);
+      const settings = store.restrictionSettings.find(
+        (s) => s.eventId === eventId
+      ) ?? {
+        eventId,
+        noSelfAssignment: true as const,
+        excludePreviousYear: false,
+        previousYearPairs: [],
+      };
+
+      const matching = generateSecretSantaMatching(
+        activeIds,
+        exclusions,
+        settings.previousYearPairs,
+        settings.excludePreviousYear
+      );
+
+      const nowIso = new Date().toISOString();
+      const nameById = new Map(
+        activeParticipants.map((p) => [p.participantId, p.displayName])
+      );
+      for (const [giverId, recipientId] of matching.entries()) {
+        store.assignments.push({
+          eventId,
+          giverId,
+          recipientId,
+          recipientName: nameById.get(recipientId) || "Participant",
+          assignedAt: nowIso,
+        });
+      }
+
+      const nextStatus: EventStatus =
+        event.status === "upcoming" || event.status === "closed"
+          ? "active"
+          : event.status;
+
+      store.events[eventIndex] = {
+        ...event,
+        drawCompleted: true,
+        drawCompletedAt: nowIso,
+        matchedParticipantCount: matching.size,
+        status: nextStatus,
+        updatedAt: nowIso,
+      };
+      saveStore(store, storage);
+
+      return {
+        drawCompleted: true,
+        drawCompletedAt: nowIso,
+        matchedParticipantCount: matching.size,
+        excludedWithdrawnCount,
+        eventStatus: nextStatus,
+        message:
+          "Secret Santa draw generated! Each participant can now view only their own confidential assignment.",
+      };
     },
   };
 }
