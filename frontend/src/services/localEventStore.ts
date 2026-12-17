@@ -4,7 +4,9 @@ import type {
   ConfidentialAssignment,
   CreateExchangeInput,
   CurrencyCode,
+  DashboardNotification,
   DashboardSummary,
+  DropoutReassignmentResponse,
   EventStatus,
   ExchangeDetail,
   ExchangeEvent,
@@ -17,6 +19,7 @@ import type {
   MyAssignmentRevealResponse,
   PreviousYearPair,
   PrivateWishlist,
+  ReassignmentStats,
   RegistrationStatus,
   RestrictionCategory,
   RestrictionDirection,
@@ -37,6 +40,10 @@ interface RestrictionConfigRecord {
   previousYearPairs: PreviousYearPair[];
 }
 
+interface UserNotificationRecord extends DashboardNotification {
+  userId: string;
+}
+
 interface LocalStoreState {
   events: ExchangeEvent[];
   participants: ExchangeParticipant[];
@@ -44,6 +51,7 @@ interface LocalStoreState {
   assignments: ConfidentialAssignment[];
   exclusions: ExclusionRule[];
   restrictionSettings: RestrictionConfigRecord[];
+  notifications: UserNotificationRecord[];
 }
 
 export interface StorageAdapter {
@@ -471,6 +479,7 @@ function buildSeedState(user?: AuthUser | null): LocalStoreState {
     assignments,
     exclusions,
     restrictionSettings,
+    notifications: [],
   };
 }
 
@@ -498,6 +507,9 @@ function loadStore(storage: StorageAdapter, user?: AuthUser | null): LocalStoreS
         restrictionSettings: Array.isArray(parsed.restrictionSettings)
           ? parsed.restrictionSettings
           : seed.restrictionSettings,
+        notifications: Array.isArray(parsed.notifications)
+          ? parsed.notifications
+          : [],
       };
       return hydrated;
     }
@@ -747,6 +759,259 @@ export function generateSecretSantaMatching(
   return assignments;
 }
 
+const PURCHASED_BREAK_PENALTY = 1000;
+const UNPURCHASED_CHANGE_COST = 1;
+
+function validateMatching(
+  activeIds: string[],
+  assignments: Map<string, string>,
+  blocked: Map<string, Set<string>>
+): void {
+  const activeSet = new Set(activeIds);
+  const recipients = new Set(assignments.values());
+  if (
+    assignments.size !== activeIds.length ||
+    recipients.size !== activeIds.length
+  ) {
+    throw new Error("Invalid matching: duplicate or missing recipients.");
+  }
+  for (const [giver, recipient] of assignments.entries()) {
+    if (!activeSet.has(giver) || !activeSet.has(recipient) || giver === recipient) {
+      throw new Error("Invalid matching: self-assignment detected.");
+    }
+    if (blocked.get(giver)?.has(recipient)) {
+      throw new Error("Invalid matching: prohibited pair violated.");
+    }
+  }
+}
+
+function tryDirectReassignment(
+  activeIds: string[],
+  previousAssignments: Map<string, string>,
+  blocked: Map<string, Set<string>>
+): Map<string, string> | null {
+  const activeSet = new Set(activeIds);
+  const candidate = new Map<string, string>();
+
+  for (const giver of activeIds) {
+    let target = previousAssignments.get(giver);
+    const visited = new Set<string>();
+    while (target !== undefined && !activeSet.has(target)) {
+      if (visited.has(target)) {
+        return null;
+      }
+      visited.add(target);
+      target = previousAssignments.get(target);
+    }
+    if (!target || !activeSet.has(target)) {
+      return null;
+    }
+    candidate.set(giver, target);
+  }
+
+  try {
+    validateMatching(activeIds, candidate, blocked);
+    return candidate;
+  } catch {
+    return null;
+  }
+}
+
+function minCostPerfectBipartiteMatching(
+  activeIds: string[],
+  previousAssignments: Map<string, string>,
+  purchasedGivers: Set<string>,
+  blocked: Map<string, Set<string>>
+): Map<string, string> {
+  const n = activeIds.length;
+  const activeSet = new Set(activeIds);
+  const source = 0;
+  const sink = 2 * n + 1;
+  const numNodes = sink + 1;
+
+  interface FlowEdge {
+    to: number;
+    rev: number;
+    cap: number;
+    cost: number;
+  }
+
+  const graph: FlowEdge[][] = Array.from({ length: numNodes }, () => []);
+  const addEdge = (u: number, v: number, cap: number, cost: number) => {
+    const fwd: FlowEdge = { to: v, rev: graph[v].length, cap, cost };
+    const rev: FlowEdge = { to: u, rev: graph[u].length, cap: 0, cost: -cost };
+    graph[u].push(fwd);
+    graph[v].push(rev);
+  };
+
+  for (let i = 0; i < n; i += 1) {
+    addEdge(source, 1 + i, 1, 0);
+    addEdge(1 + n + i, sink, 1, 0);
+  }
+
+  for (let i = 0; i < n; i += 1) {
+    const giver = activeIds[i];
+    const giverBlocked = blocked.get(giver) ?? new Set<string>();
+    const prevRecipient = previousAssignments.get(giver);
+    const priorStillActive =
+      prevRecipient !== undefined && activeSet.has(prevRecipient);
+    const hasPurchasedPrior = purchasedGivers.has(giver) && priorStillActive;
+
+    for (let j = 0; j < n; j += 1) {
+      const recipient = activeIds[j];
+      if (giver === recipient || giverBlocked.has(recipient)) {
+        continue;
+      }
+      let cost = UNPURCHASED_CHANGE_COST;
+      if (prevRecipient === recipient) {
+        cost = 0;
+      } else if (hasPurchasedPrior) {
+        cost = PURCHASED_BREAK_PENALTY;
+      }
+      addEdge(1 + i, 1 + n + j, 1, cost);
+    }
+  }
+
+  const INF = 1e12;
+  let totalFlow = 0;
+
+  while (totalFlow < n) {
+    const dist = new Array<number>(numNodes).fill(INF);
+    const parentNode = new Array<number>(numNodes).fill(-1);
+    const parentEdge = new Array<number>(numNodes).fill(-1);
+    const inQueue = new Array<boolean>(numNodes).fill(false);
+
+    dist[source] = 0;
+    const queue: number[] = [source];
+    inQueue[source] = true;
+
+    for (let head = 0; head < queue.length; head += 1) {
+      const u = queue[head];
+      inQueue[u] = false;
+      const edges = graph[u];
+      for (let edgeIdx = 0; edgeIdx < edges.length; edgeIdx += 1) {
+        const edge = edges[edgeIdx];
+        if (edge.cap > 0 && dist[u] + edge.cost < dist[edge.to]) {
+          dist[edge.to] = dist[u] + edge.cost;
+          parentNode[edge.to] = u;
+          parentEdge[edge.to] = edgeIdx;
+          if (!inQueue[edge.to]) {
+            queue.push(edge.to);
+            inQueue[edge.to] = true;
+          }
+        }
+      }
+    }
+
+    if (dist[sink] >= INF) {
+      throw new Error(
+        "No complete valid reassignment exists under the current restrictions."
+      );
+    }
+
+    let curr = sink;
+    while (curr !== source) {
+      const p = parentNode[curr];
+      const eIdx = parentEdge[curr];
+      const edge = graph[p][eIdx];
+      edge.cap -= 1;
+      graph[curr][edge.rev].cap += 1;
+      curr = p;
+    }
+    totalFlow += 1;
+  }
+
+  const assignments = new Map<string, string>();
+  for (let i = 0; i < n; i += 1) {
+    const u = 1 + i;
+    for (const edge of graph[u]) {
+      if (edge.to >= 1 + n && edge.to <= 2 * n && edge.cap === 0) {
+        assignments.set(activeIds[i], activeIds[edge.to - (1 + n)]);
+        break;
+      }
+    }
+  }
+
+  validateMatching(activeIds, assignments, blocked);
+  return assignments;
+}
+
+export function rebalanceMatchingAfterDropout(
+  activeIds: string[],
+  previousAssignments: Map<string, string>,
+  purchasedGivers: Set<string>,
+  exclusions: ExclusionRule[],
+  previousYearPairs: PreviousYearPair[],
+  excludePreviousYear: boolean
+): {
+  assignments: Map<string, string>;
+  strategy: "direct" | "min_cost_matching";
+  changedGivers: string[];
+  unchangedCount: number;
+  changedCount: number;
+  preservationPercent: number;
+  purchasedPreservedCount: number;
+  purchasedChangedCount: number;
+} {
+  if (activeIds.length < 2) {
+    throw new Error(
+      "At least 2 active participants are required for Secret Santa reassignment."
+    );
+  }
+
+  const blocked = buildBlockedPairsMap(
+    exclusions,
+    previousYearPairs,
+    excludePreviousYear
+  );
+  const activeSet = new Set(activeIds);
+
+  let strategy: "direct" | "min_cost_matching" = "direct";
+  let assignments = tryDirectReassignment(activeIds, previousAssignments, blocked);
+  if (!assignments) {
+    strategy = "min_cost_matching";
+    assignments = minCostPerfectBipartiteMatching(
+      activeIds,
+      previousAssignments,
+      purchasedGivers,
+      blocked
+    );
+  }
+
+  const changedGivers = activeIds.filter(
+    (giver) => previousAssignments.get(giver) !== assignments!.get(giver)
+  );
+  const unchangedCount = activeIds.length - changedGivers.length;
+  const changedCount = changedGivers.length;
+  const preservationPercent =
+    Math.round((unchangedCount / activeIds.length) * 1000) / 10;
+
+  let purchasedPreservedCount = 0;
+  let purchasedChangedCount = 0;
+  for (const giver of activeIds) {
+    if (!purchasedGivers.has(giver)) {
+      continue;
+    }
+    const prior = previousAssignments.get(giver);
+    if (prior === assignments.get(giver)) {
+      purchasedPreservedCount += 1;
+    } else if (prior !== undefined && activeSet.has(prior)) {
+      purchasedChangedCount += 1;
+    }
+  }
+
+  return {
+    assignments,
+    strategy,
+    changedGivers,
+    unchangedCount,
+    changedCount,
+    preservationPercent,
+    purchasedPreservedCount,
+    purchasedChangedCount,
+  };
+}
+
 export function evaluateRestrictionFeasibility(
   participantIds: string[],
   exclusions: ExclusionRule[],
@@ -888,7 +1153,16 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
         }))
         .sort((a, b) => a.eventDate.localeCompare(b.eventDate));
 
-      return buildDashboardSummary(userEvents);
+      const summary = buildDashboardSummary(userEvents);
+      const userNotifications = store.notifications
+        .filter((n) => n.userId === user.id)
+        .map(({ userId: _uid, ...rest }) => rest)
+        .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+
+      return {
+        ...summary,
+        notifications: [...userNotifications, ...summary.notifications],
+      };
     },
 
     createExchange(user: AuthUser, input: CreateExchangeInput): ExchangeEvent {
@@ -1154,13 +1428,24 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
 
     getMyAssignment(user: AuthUser, eventId: string): MyAssignmentResponse {
       const store = loadStore(storage, user);
-      ensureEventMember(store, eventId, user.id);
+      const event = ensureEventMember(store, eventId, user.id);
+      if (event.drawBlocked) {
+        return {
+          assigned: false,
+          drawBlocked: true,
+          drawBlockedReason:
+            event.drawBlockedReason ||
+            "Draw is currently paused pending organizer intervention.",
+          assignment: null,
+        };
+      }
       const assignment =
         store.assignments.find(
           (a) => a.eventId === eventId && a.giverId === user.id
         ) ?? null;
       return {
         assigned: Boolean(assignment),
+        drawBlocked: false,
         assignment,
       };
     },
@@ -1168,6 +1453,8 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
     getMyReveal(user: AuthUser, eventId: string): MyAssignmentRevealResponse {
       const store = loadStore(storage, user);
       const event = ensureEventMember(store, eventId, user.id);
+      const drawBlocked = Boolean(event.drawBlocked);
+      const drawBlockedReason = event.drawBlockedReason || "";
       const eventSummary = {
         eventId: event.eventId,
         name: event.name,
@@ -1176,7 +1463,22 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
         maxBudget: event.maxBudget,
         currency: event.currency,
         status: event.status,
+        drawBlocked,
+        drawBlockedReason,
       };
+
+      if (drawBlocked) {
+        return {
+          assigned: false,
+          drawBlocked: true,
+          drawBlockedReason:
+            drawBlockedReason ||
+            "This exchange's draw is paused pending organizer intervention.",
+          event: eventSummary,
+          assignment: null,
+          recipientWishlist: null,
+        };
+      }
 
       const assignment =
         store.assignments.find(
@@ -1186,6 +1488,8 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
       if (!assignment) {
         return {
           assigned: false,
+          drawBlocked: false,
+          drawBlockedReason: "",
           event: eventSummary,
           assignment: null,
           recipientWishlist: null,
@@ -1199,15 +1503,47 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
 
       return {
         assigned: true,
+        drawBlocked: false,
+        drawBlockedReason: "",
         event: eventSummary,
         assignment: {
           eventId,
           recipientId: assignment.recipientId,
           recipientName: assignment.recipientName,
           assignedAt: assignment.assignedAt,
+          giftPurchased: Boolean(assignment.giftPurchased),
           assignmentVersion: `${assignment.recipientId}:${assignment.assignedAt}`,
         },
         recipientWishlist,
+      };
+    },
+
+    markGiftPurchased(
+      user: AuthUser,
+      eventId: string,
+      purchased: boolean
+    ): { eventId: string; giftPurchased: boolean; giftPurchasedAt: string } {
+      const store = loadStore(storage, user);
+      const event = ensureEventMember(store, eventId, user.id);
+      if (event.drawBlocked) {
+        throw new Error("Draw is paused pending organizer intervention.");
+      }
+      const idx = store.assignments.findIndex(
+        (a) => a.eventId === eventId && a.giverId === user.id
+      );
+      if (idx === -1) {
+        throw new Error("You do not have an active assignment in this exchange.");
+      }
+      const nowIso = new Date().toISOString();
+      store.assignments[idx] = {
+        ...store.assignments[idx],
+        giftPurchased: Boolean(purchased),
+      };
+      saveStore(store, storage);
+      return {
+        eventId,
+        giftPurchased: Boolean(purchased),
+        giftPurchasedAt: nowIso,
       };
     },
 
@@ -1225,9 +1561,14 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
       ownerId: string
     ): PrivateWishlist {
       const store = loadStore(storage, user);
-      ensureEventMember(store, eventId, user.id);
+      const event = ensureEventMember(store, eventId, user.id);
 
       const isOwner = user.id === ownerId;
+      if (!isOwner && event.drawBlocked) {
+        throw new Error(
+          "Draw is currently paused pending organizer intervention."
+        );
+      }
       const isAssignedGiver =
         !isOwner &&
         store.assignments.some(
@@ -1656,6 +1997,8 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
           recipientId,
           recipientName: nameById.get(recipientId) || "Participant",
           assignedAt: nowIso,
+          giftPurchased: false,
+          assignmentVersion: 1,
         });
       }
 
@@ -1668,6 +2011,9 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
         ...event,
         drawCompleted: true,
         drawCompletedAt: nowIso,
+        drawBlocked: false,
+        drawBlockedReason: "",
+        assignmentVersion: 1,
         matchedParticipantCount: matching.size,
         status: nextStatus,
         updatedAt: nowIso,
@@ -1677,12 +2023,226 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
       return {
         drawCompleted: true,
         drawCompletedAt: nowIso,
+        assignmentVersion: 1,
         matchedParticipantCount: matching.size,
         excludedWithdrawnCount,
         eventStatus: nextStatus,
         message:
           "Secret Santa draw generated! Each participant can now view only their own confidential assignment.",
       };
+    },
+
+    reassignAfterDropout(
+      user: AuthUser,
+      eventId: string,
+      withdrawnUserId?: string,
+      expectedAssignmentVersion?: number
+    ): DropoutReassignmentResponse {
+      const store = loadStore(storage, user);
+      const eventIndex = store.events.findIndex((e) => e.eventId === eventId);
+      if (eventIndex === -1) {
+        throw new Error("Exchange not found.");
+      }
+      const event = store.events[eventIndex];
+      if (event.organizerId !== user.id) {
+        throw new Error(
+          "Only the exchange organizer can run dropout reassignment."
+        );
+      }
+      if (!event.drawCompleted) {
+        throw new Error(
+          "Cannot rebalance assignments before a draw has been completed."
+        );
+      }
+
+      const currentVersion = event.assignmentVersion ?? 1;
+      if (
+        expectedAssignmentVersion !== undefined &&
+        expectedAssignmentVersion !== currentVersion
+      ) {
+        throw new Error(
+          "Concurrent assignment version mismatch; refresh and retry."
+        );
+      }
+
+      if (withdrawnUserId) {
+        if (withdrawnUserId === event.organizerId) {
+          throw new Error("The exchange organizer cannot be withdrawn.");
+        }
+        const pIndex = store.participants.findIndex(
+          (p) => p.eventId === eventId && p.participantId === withdrawnUserId
+        );
+        if (pIndex === -1) {
+          throw new Error("Participant not found.");
+        }
+        store.participants[pIndex] = {
+          ...store.participants[pIndex],
+          registrationStatus: "withdrawn",
+        };
+      }
+
+      const activeParticipants = store.participants.filter(
+        (p) => p.eventId === eventId && p.registrationStatus !== "withdrawn"
+      );
+      const activeIds = activeParticipants.map((p) => p.participantId);
+
+      const existingRows = store.assignments.filter((a) => a.eventId === eventId);
+      const previousAssignments = new Map(
+        existingRows.map((a) => [a.giverId, a.recipientId])
+      );
+      const purchasedGivers = new Set(
+        existingRows.filter((a) => a.giftPurchased).map((a) => a.giverId)
+      );
+
+      const exclusions = store.exclusions.filter((r) => r.eventId === eventId);
+      const settings = store.restrictionSettings.find(
+        (s) => s.eventId === eventId
+      ) ?? {
+        eventId,
+        noSelfAssignment: true as const,
+        excludePreviousYear: false,
+        previousYearPairs: [],
+      };
+
+      const nowIso = new Date().toISOString();
+      const nextVersion = currentVersion + 1;
+
+      try {
+        const result = rebalanceMatchingAfterDropout(
+          activeIds,
+          previousAssignments,
+          purchasedGivers,
+          exclusions,
+          settings.previousYearPairs,
+          settings.excludePreviousYear
+        );
+
+        const changedSet = new Set(result.changedGivers);
+        const nameById = new Map(
+          activeParticipants.map((p) => [p.participantId, p.displayName])
+        );
+        const existingByGiver = new Map(
+          existingRows.map((row) => [row.giverId, row])
+        );
+
+        const updatedEventAssignments: ConfidentialAssignment[] = [];
+        for (const giverId of activeIds) {
+          const recipientId = result.assignments.get(giverId)!;
+          const prevRow = existingByGiver.get(giverId);
+          if (!changedSet.has(giverId) && prevRow) {
+            updatedEventAssignments.push({
+              ...prevRow,
+              assignmentVersion: nextVersion,
+            });
+          } else {
+            updatedEventAssignments.push({
+              eventId,
+              giverId,
+              recipientId,
+              recipientName: nameById.get(recipientId) || "Participant",
+              assignedAt: nowIso,
+              giftPurchased: false,
+              assignmentVersion: nextVersion,
+            });
+          }
+        }
+
+        store.assignments = [
+          ...store.assignments.filter((a) => a.eventId !== eventId),
+          ...updatedEventAssignments,
+        ];
+
+        // Notify ONLY affected participants whose assignment changed
+        for (const giverId of result.changedGivers) {
+          store.notifications.push({
+            id: `notif-reassign-${eventId}-${nextVersion}-${giverId}`,
+            userId: giverId,
+            eventId,
+            eventName: event.name,
+            type: "reassignment",
+            message: `Your Secret Santa assignment for ${event.name} was updated due to a participant withdrawal. Open your Reveal page to view your new match.`,
+            timestamp: nowIso,
+          });
+        }
+
+        const stats: ReassignmentStats = {
+          strategy: result.strategy,
+          assignmentVersion: nextVersion,
+          totalActiveParticipants: activeIds.length,
+          unchangedAssignmentsCount: result.unchangedCount,
+          changedAssignmentsCount: result.changedCount,
+          assignmentPreservationPercent: result.preservationPercent,
+          purchasedGiftsPreservedCount: result.purchasedPreservedCount,
+          purchasedGiftsChangedCount: result.purchasedChangedCount,
+          notifiedParticipantsCount: result.changedGivers.length,
+          interventionRequired: false,
+          reason: "",
+          reassignedAt: nowIso,
+        };
+
+        store.events[eventIndex] = {
+          ...event,
+          drawBlocked: false,
+          drawBlockedReason: "",
+          assignmentVersion: nextVersion,
+          matchedParticipantCount: activeIds.length,
+          reassignmentStats: stats,
+          updatedAt: nowIso,
+        };
+        saveStore(store, storage);
+
+        return {
+          reassigned: true,
+          drawBlocked: false,
+          drawPreserved: false,
+          interventionRequired: false,
+          assignmentVersion: nextVersion,
+          stats,
+          message: `Reassignment completed (${result.strategy}): ${stats.assignmentPreservationPercent}% of assignments preserved, ${stats.notifiedParticipantsCount} affected participant(s) notified.`,
+        };
+      } catch (err) {
+        const reason =
+          err instanceof Error
+            ? err.message
+            : "No complete valid reassignment exists.";
+
+        const blockedStats: ReassignmentStats = {
+          strategy: "blocked",
+          assignmentVersion: nextVersion,
+          totalActiveParticipants: activeIds.length,
+          unchangedAssignmentsCount: 0,
+          changedAssignmentsCount: 0,
+          assignmentPreservationPercent: 0,
+          purchasedGiftsPreservedCount: 0,
+          purchasedGiftsChangedCount: 0,
+          notifiedParticipantsCount: 0,
+          interventionRequired: true,
+          reason,
+          reassignedAt: nowIso,
+        };
+
+        // Preserve stored assignments untouched; block active use until organizer intervenes
+        store.events[eventIndex] = {
+          ...event,
+          drawBlocked: true,
+          drawBlockedReason: reason,
+          assignmentVersion: nextVersion,
+          reassignmentStats: blockedStats,
+          updatedAt: nowIso,
+        };
+        saveStore(store, storage);
+
+        return {
+          reassigned: false,
+          drawBlocked: true,
+          drawPreserved: true,
+          interventionRequired: true,
+          assignmentVersion: nextVersion,
+          stats: blockedStats,
+          message:
+            "No valid reassignment exists under current constraints. The stored draw has been preserved and blocked pending organizer intervention.",
+        };
+      }
     },
   };
 }

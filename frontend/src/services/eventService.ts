@@ -5,7 +5,9 @@ import type { AuthUser } from "../types/auth";
 import type {
   AddExclusionInput,
   CreateExchangeInput,
+  DashboardNotification,
   DashboardSummary,
+  DropoutReassignmentResponse,
   ExchangeDetail,
   ExchangeEvent,
   ExchangeParticipant,
@@ -62,8 +64,18 @@ export const eventService = {
 
   async getDashboard(user: AuthUser): Promise<DashboardSummary> {
     if (isApiConfigured()) {
-      const res = await apiFetch<{ exchanges: ExchangeEvent[] }>("/events");
-      return buildDashboardSummary(res.exchanges);
+      const res = await apiFetch<{
+        exchanges: ExchangeEvent[];
+        notifications?: DashboardNotification[];
+      }>("/events");
+      const summary = buildDashboardSummary(res.exchanges);
+      return {
+        ...summary,
+        notifications: [
+          ...(res.notifications ?? []),
+          ...summary.notifications,
+        ],
+      };
     }
     return localStore.getDashboard(user);
   },
@@ -395,5 +407,49 @@ export const eventService = {
       );
     }
     return localStore.generateDraw(user, eventId);
+  },
+
+  async markGiftPurchased(
+    user: AuthUser,
+    eventId: string,
+    giftPurchased: boolean
+  ): Promise<{ eventId: string; giftPurchased: boolean; giftPurchasedAt: string }> {
+    if (isApiConfigured()) {
+      return apiFetch<{
+        eventId: string;
+        giftPurchased: boolean;
+        giftPurchasedAt: string;
+      }>(`/events/${encodeURIComponent(eventId)}/my-assignment`, {
+        method: "PATCH",
+        body: JSON.stringify({ giftPurchased }),
+      });
+    }
+    return localStore.markGiftPurchased(user, eventId, giftPurchased);
+  },
+
+  async reassignAfterDropout(
+    user: AuthUser,
+    eventId: string,
+    withdrawnParticipantId?: string,
+    expectedAssignmentVersion?: number
+  ): Promise<DropoutReassignmentResponse> {
+    if (isApiConfigured()) {
+      return apiFetch<DropoutReassignmentResponse>(
+        `/events/${encodeURIComponent(eventId)}/reassign`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            withdrawnParticipantId,
+            expectedAssignmentVersion,
+          }),
+        }
+      );
+    }
+    return localStore.reassignAfterDropout(
+      user,
+      eventId,
+      withdrawnParticipantId,
+      expectedAssignmentVersion
+    );
   },
 };
