@@ -31,6 +31,10 @@ const REGISTRATION_STATUS_STYLE: Record<
     label: "Pending",
     classes: "border-gold/60 bg-gold/20 text-forest",
   },
+  withdrawn: {
+    label: "Withdrawn",
+    classes: "border-burgundy/40 bg-burgundy/15 text-burgundy-900",
+  },
 };
 
 export function EventStatusBadge({ status }: { status: EventStatus }) {

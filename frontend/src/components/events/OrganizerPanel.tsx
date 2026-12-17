@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from "react";
 import {
   CheckCircle2,
+  Lock,
   Plus,
   Save,
   Settings,
+  Shuffle,
   Trash2,
   UserCheck,
+  UserMinus,
   Users,
   X,
 } from "lucide-react";
@@ -16,6 +19,7 @@ import type {
   ExchangeEvent,
   ExchangeParticipant,
   ExchangeRestrictions,
+  GenerateDrawResponse,
   RegistrationStatus,
   UpdateExchangeInput,
   UpdateRestrictionSettingsInput,
@@ -42,6 +46,7 @@ interface OrganizerPanelProps {
   onUpdateRestrictionSettings: (
     input: UpdateRestrictionSettingsInput
   ) => Promise<void>;
+  onGenerateDraw: () => Promise<GenerateDrawResponse>;
 }
 
 const CURRENCIES: CurrencyCode[] = ["INR", "USD", "EUR", "GBP"];
@@ -65,6 +70,7 @@ export function OrganizerPanel({
   onAddExclusion,
   onRemoveExclusion,
   onUpdateRestrictionSettings,
+  onGenerateDraw,
 }: OrganizerPanelProps) {
   const [name, setName] = useState(event.name);
   const [description, setDescription] = useState(event.description);
@@ -83,12 +89,49 @@ export function OrganizerPanel({
   const [newRule, setNewRule] = useState("");
 
   const [saving, setSaving] = useState(false);
+  const [drawing, setDrawing] = useState(false);
+  const [confirmDraw, setConfirmDraw] = useState(false);
   const [busyParticipantId, setBusyParticipantId] = useState<string | null>(null);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     variant: "success" | "error";
     message: string;
   } | null>(null);
+
+  const activeParticipants = participants.filter(
+    (p) => p.registrationStatus !== "withdrawn"
+  );
+  const withdrawnCount = participants.length - activeParticipants.length;
+  const drawAlreadyCompleted = Boolean(event.drawCompleted);
+  const canGenerateDraw =
+    !drawAlreadyCompleted &&
+    event.status !== "completed" &&
+    activeParticipants.length >= 2 &&
+    (restrictions ? restrictions.feasibility.feasible : true);
+
+  async function handleGenerateDraw() {
+    setFeedback(null);
+    setDrawing(true);
+    try {
+      const result = await onGenerateDraw();
+      setConfirmDraw(false);
+      setStatus(result.eventStatus);
+      setFeedback({
+        variant: "success",
+        message: `${result.message} Matched ${result.matchedParticipantCount} active participants.`,
+      });
+    } catch (err) {
+      setFeedback({
+        variant: "error",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Could not generate Secret Santa draw.",
+      });
+    } finally {
+      setDrawing(false);
+    }
+  }
 
   function handleAddRule() {
     const trimmed = newRule.trim();
@@ -135,11 +178,12 @@ export function OrganizerPanel({
     }
   }
 
-  async function handleToggleStatus(participant: ExchangeParticipant) {
+  async function handleSetStatus(
+    participant: ExchangeParticipant,
+    nextStatus: RegistrationStatus
+  ) {
     setFeedback(null);
     setBusyParticipantId(participant.participantId);
-    const nextStatus: RegistrationStatus =
-      participant.registrationStatus === "confirmed" ? "pending" : "confirmed";
     try {
       await onUpdateParticipantStatus(participant.participantId, nextStatus);
       setFeedback({
@@ -185,6 +229,101 @@ export function OrganizerPanel({
       {feedback && (
         <AlertBanner variant={feedback.variant} message={feedback.message} />
       )}
+
+      {/* Generate Secret Santa Draw */}
+      <SectionCard
+        title="Organizer Panel: Secret Santa Draw Engine"
+        icon={<Shuffle className="h-5 w-5" />}
+      >
+        <div className="space-y-4">
+          <div className="grid gap-3 rounded-xl border border-gold/30 bg-cream p-4 text-sm sm:grid-cols-3">
+            <div>
+              <p className="text-xs text-forest/65">Active Participants</p>
+              <p className="mt-0.5 text-lg font-bold text-forest">
+                {activeParticipants.length}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-forest/65">Withdrawn (Excluded)</p>
+              <p className="mt-0.5 text-lg font-bold text-burgundy">
+                {withdrawnCount}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-forest/65">Draw Status</p>
+              <p className="mt-0.5 text-sm font-semibold text-forest">
+                {drawAlreadyCompleted
+                  ? `Completed (${event.matchedParticipantCount || activeParticipants.length} matched)`
+                  : "Not Generated Yet"}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2 rounded-xl border border-gold/40 bg-forest px-4 py-2.5 text-xs text-cream">
+            <Lock className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
+            <span>
+              Confidentiality Guarantee: The matching engine runs randomized
+              bipartite augmenting-path matching on the backend and never exposes
+              complete participant assignments to the frontend or organizer.
+            </span>
+          </div>
+
+          {drawAlreadyCompleted ? (
+            <AlertBanner
+              variant="success"
+              message={`Draw completed${
+                event.drawCompletedAt
+                  ? ` on ${formatDisplayDate(event.drawCompletedAt)}`
+                  : ""
+              }. Duplicate draws are locked.`}
+            />
+          ) : (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-forest/75">
+                {restrictions && !restrictions.feasibility.feasible
+                  ? "Resolve the restriction warnings below before generating the draw."
+                  : activeParticipants.length < 2
+                    ? "At least 2 active participants are required to generate a draw."
+                    : "Ready to assign every active participant a Secret Santa recipient."}
+              </p>
+
+              {confirmDraw ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={drawing || !canGenerateDraw}
+                    onClick={handleGenerateDraw}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-burgundy px-4 py-2 text-sm font-semibold text-cream hover:bg-burgundy-700 disabled:opacity-60"
+                  >
+                    <CheckCircle2 className="h-4 w-4 text-gold" />
+                    <span>
+                      {drawing ? "Generating Draw..." : "Confirm & Lock Draw"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={drawing}
+                    onClick={() => setConfirmDraw(false)}
+                    className="rounded-xl border border-gold/50 px-3 py-2 text-xs font-semibold text-forest hover:bg-cream-200"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={!canGenerateDraw}
+                  onClick={() => setConfirmDraw(true)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-forest px-5 py-2.5 text-sm font-semibold text-gold shadow-sm transition-colors hover:bg-forest-800 disabled:opacity-50"
+                >
+                  <Shuffle className="h-4 w-4" />
+                  <span>Generate Draw</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </SectionCard>
 
       {/* Participant Management */}
       <SectionCard
@@ -236,11 +375,18 @@ export function OrganizerPanel({
                           Organizer locked
                         </span>
                       ) : (
-                        <div className="inline-flex items-center gap-2">
+                        <div className="inline-flex flex-wrap items-center justify-end gap-2">
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleToggleStatus(participant)}
+                            onClick={() =>
+                              handleSetStatus(
+                                participant,
+                                participant.registrationStatus === "confirmed"
+                                  ? "pending"
+                                  : "confirmed"
+                              )
+                            }
                             className="inline-flex items-center gap-1 rounded-lg border border-forest/25 bg-cream px-2.5 py-1 text-xs font-semibold text-forest hover:bg-cream-200 disabled:opacity-50"
                           >
                             {participant.registrationStatus === "confirmed" ? (
@@ -252,6 +398,20 @@ export function OrganizerPanel({
                               </>
                             )}
                           </button>
+
+                          {participant.registrationStatus !== "withdrawn" && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                handleSetStatus(participant, "withdrawn")
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-gold/60 bg-gold/15 px-2.5 py-1 text-xs font-semibold text-forest hover:bg-gold/30 disabled:opacity-50"
+                            >
+                              <UserMinus className="h-3.5 w-3.5 text-burgundy" />
+                              <span>Withdraw</span>
+                            </button>
+                          )}
 
                           {isConfirmingRemove ? (
                             <div className="inline-flex items-center gap-1">
