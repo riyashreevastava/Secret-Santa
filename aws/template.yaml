@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: SantaSync - Intelligent Secret Santa Platform (Initial Infrastructure Skeleton)
+Description: SantaSync - Intelligent Secret Santa Platform (Serverless AWS Stack)
 
 Parameters:
   StageName:
@@ -10,6 +10,18 @@ Parameters:
       - dev
       - staging
       - prod
+  AllowedOrigin:
+    Type: String
+    Default: "http://localhost:5173"
+    Description: Comma-separated allowed CORS origins (e.g., http://localhost:5173,https://main.example.amplifyapp.com)
+  LogLevel:
+    Type: String
+    Default: INFO
+    AllowedValues:
+      - DEBUG
+      - INFO
+      - WARNING
+      - ERROR
 
 Globals:
   Function:
@@ -17,18 +29,31 @@ Globals:
     Timeout: 15
     MemorySize: 256
     CodeUri: ../backend/src
+    LoggingConfig:
+      LogFormat: JSON
     Environment:
       Variables:
         STAGE: !Ref StageName
         DYNAMODB_TABLE_NAME: !Ref SantaSyncTable
         COGNITO_USER_POOL_ID: !Ref SantaSyncUserPool
-        ALLOWED_ORIGIN: "*"
+        COGNITO_CLIENT_ID: !Ref SantaSyncUserPoolClient
+        ALLOWED_ORIGIN: !Ref AllowedOrigin
+        LOG_LEVEL: !Ref LogLevel
 
 Resources:
+  ApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/apigateway/SantaSyncApi-${StageName}"
+      RetentionInDays: 14
+
   SantaSyncApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: !Ref StageName
+      AccessLogSettings:
+        DestinationArn: !GetAtt ApiAccessLogGroup.Arn
+        Format: '{"requestId":"$context.requestId","ip":"$context.identity.sourceIp","requestTime":"$context.requestTime","httpMethod":"$context.httpMethod","routeKey":"$context.routeKey","status":"$context.status","responseLength":"$context.responseLength","errorMessage":"$context.error.message"}'
       Auth:
         Authorizers:
           CognitoJwtAuthorizer:
@@ -38,8 +63,7 @@ Resources:
               audience:
                 - !Ref SantaSyncUserPoolClient
       CorsConfiguration:
-        AllowOrigins:
-          - "*"
+        AllowOrigins: !Split [",", !Ref AllowedOrigin]
         AllowHeaders:
           - Content-Type
           - Authorization
@@ -50,6 +74,12 @@ Resources:
           - PATCH
           - DELETE
           - OPTIONS
+
+  HealthCheckLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${HealthCheckFunction}"
+      RetentionInDays: 14
 
   HealthCheckFunction:
     Type: AWS::Serverless::Function
@@ -63,13 +93,29 @@ Resources:
             Path: /health
             Method: GET
 
+  EventsApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${EventsApiFunction}"
+      RetentionInDays: 14
+
   EventsApiFunction:
     Type: AWS::Serverless::Function
     Properties:
       Handler: handlers.events.lambda_handler
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref SantaSyncTable
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: EventsDynamoDBLeastPrivilege
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:ConditionCheckItem
+              Resource: !GetAtt SantaSyncTable.Arn
       Events:
         ListEvents:
           Type: HttpApi
@@ -136,13 +182,26 @@ Resources:
             Auth:
               Authorizer: CognitoJwtAuthorizer
 
+  WishlistsApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${WishlistsApiFunction}"
+      RetentionInDays: 14
+
   WishlistsApiFunction:
     Type: AWS::Serverless::Function
     Properties:
       Handler: handlers.wishlists.lambda_handler
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref SantaSyncTable
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: WishlistsDynamoDBLeastPrivilege
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:Query
+              Resource: !GetAtt SantaSyncTable.Arn
       Events:
         GetMyAssignmentReveal:
           Type: HttpApi
@@ -225,13 +284,27 @@ Resources:
             Auth:
               Authorizer: CognitoJwtAuthorizer
 
+  RestrictionsApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${RestrictionsApiFunction}"
+      RetentionInDays: 14
+
   RestrictionsApiFunction:
     Type: AWS::Serverless::Function
     Properties:
       Handler: handlers.restrictions.lambda_handler
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref SantaSyncTable
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: RestrictionsDynamoDBLeastPrivilege
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+              Resource: !GetAtt SantaSyncTable.Arn
       Events:
         GetRestrictions:
           Type: HttpApi
@@ -266,13 +339,29 @@ Resources:
             Auth:
               Authorizer: CognitoJwtAuthorizer
 
+  DrawApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${DrawApiFunction}"
+      RetentionInDays: 14
+
   DrawApiFunction:
     Type: AWS::Serverless::Function
     Properties:
       Handler: handlers.draw.lambda_handler
       Policies:
-        - DynamoDBCrudPolicy:
-            TableName: !Ref SantaSyncTable
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: DrawDynamoDBLeastPrivilege
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:DeleteItem
+                - dynamodb:Query
+                - dynamodb:ConditionCheckItem
+              Resource: !GetAtt SantaSyncTable.Arn
       Events:
         GenerateDraw:
           Type: HttpApi
@@ -296,6 +385,10 @@ Resources:
     Properties:
       TableName: !Sub SantaSyncTable-${StageName}
       BillingMode: PAY_PER_REQUEST
+      SSESpecification:
+        SSEEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
       AttributeDefinitions:
         - AttributeName: PK
           AttributeType: S
@@ -315,6 +408,20 @@ Resources:
         - email
       UsernameAttributes:
         - email
+      Schema:
+        - Name: email
+          Required: true
+          Mutable: true
+        - Name: name
+          Required: false
+          Mutable: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: true
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
 
   SantaSyncUserPoolClient:
     Type: AWS::Cognito::UserPoolClient
@@ -322,20 +429,31 @@ Resources:
       ClientName: !Sub SantaSyncWebClient-${StageName}
       UserPoolId: !Ref SantaSyncUserPool
       GenerateSecret: false
+      PreventUserExistenceErrors: ENABLED
       ExplicitAuthFlows:
         - ALLOW_USER_SRP_AUTH
         - ALLOW_REFRESH_TOKEN_AUTH
+      TokenValidityUnits:
+        AccessToken: hours
+        IdToken: hours
+        RefreshToken: days
+      AccessTokenValidity: 1
+      IdTokenValidity: 1
+      RefreshTokenValidity: 30
 
 Outputs:
+  AwsRegion:
+    Description: AWS region of the deployed stack
+    Value: !Ref AWS::Region
   ApiEndpoint:
-    Description: Base URL of the SantaSync HTTP API
+    Description: Base URL of the SantaSync HTTP API (set as VITE_API_BASE_URL)
     Value: !Sub "https://${SantaSyncApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
   DynamoDBTableName:
-    Description: DynamoDB table name
+    Description: DynamoDB single-table name (set as DYNAMODB_TABLE_NAME)
     Value: !Ref SantaSyncTable
   CognitoUserPoolId:
-    Description: Cognito User Pool ID
+    Description: Cognito User Pool ID (set as VITE_COGNITO_USER_POOL_ID)
     Value: !Ref SantaSyncUserPool
   CognitoUserPoolClientId:
-    Description: Cognito App Client ID
+    Description: Cognito App Client ID (set as VITE_COGNITO_USER_POOL_CLIENT_ID)
     Value: !Ref SantaSyncUserPoolClient
