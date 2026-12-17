@@ -1,4 +1,4 @@
-import { ArrowRight, Calendar, KeyRound, Shield, Users } from "lucide-react";
+import { ArrowRight, Calendar, Gift, KeyRound, Shield, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { ExchangeEvent } from "../../types/event";
 import {
@@ -79,13 +79,24 @@ export function ExchangeCard({ exchange }: { exchange: ExchangeEvent }) {
           {isOrganizer ? "Organizer" : "Participant"}
         </span>
 
-        <Link
-          to={`/exchanges/${exchange.eventId}`}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-forest px-3.5 py-1.5 text-xs font-semibold text-gold transition-colors hover:bg-forest-800"
-        >
-          <span>{isOrganizer ? "Manage Exchange" : "View Details"}</span>
-          <ArrowRight className="h-3.5 w-3.5" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {(exchange.drawCompleted || exchange.status === "active") && (
+            <Link
+              to={`/exchanges/${exchange.eventId}/reveal`}
+              className="inline-flex items-center gap-1 rounded-lg bg-burgundy px-3 py-1.5 text-xs font-semibold text-cream transition-colors hover:bg-burgundy-700"
+            >
+              <Gift className="h-3.5 w-3.5 text-gold" />
+              <span>Reveal</span>
+            </Link>
+          )}
+          <Link
+            to={`/exchanges/${exchange.eventId}`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-forest px-3.5 py-1.5 text-xs font-semibold text-gold transition-colors hover:bg-forest-800"
+          >
+            <span>{isOrganizer ? "Manage Exchange" : "View Details"}</span>
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
       </div>
     </article>
   );
