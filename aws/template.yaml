@@ -250,6 +250,23 @@ Resources:
             Auth:
               Authorizer: CognitoJwtAuthorizer
 
+  DrawApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: handlers.draw.lambda_handler
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref SantaSyncTable
+      Events:
+        GenerateDraw:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/draw
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+
   SantaSyncTable:
     Type: AWS::DynamoDB::Table
     Properties:
