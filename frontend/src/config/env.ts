@@ -10,7 +10,30 @@ export const env = {
   cognitoUserPoolClientId: metaEnv.VITE_COGNITO_USER_POOL_CLIENT_ID || "",
 } as const;
 
-export function isApiConfigured(): boolean {
-  const url = env.apiBaseUrl.trim();
+const PLACEHOLDER_PATTERNS = [/XXXX/i, /^x+$/i, /example/i];
+
+export function isRealConfigValue(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return !PLACEHOLDER_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
+
+export function hasValidApiUrl(apiBaseUrl: string): boolean {
+  const url = apiBaseUrl.trim();
   return Boolean(url) && !/example\.com/i.test(url);
+}
+
+export function hasValidCognitoConfig(
+  userPoolId: string,
+  userPoolClientId: string
+): boolean {
+  return (
+    isRealConfigValue(userPoolId) && isRealConfigValue(userPoolClientId)
+  );
+}
+
+export function isApiConfigured(): boolean {
+  return hasValidApiUrl(env.apiBaseUrl);
 }
