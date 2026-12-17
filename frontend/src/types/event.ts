@@ -6,6 +6,21 @@ export type RegistrationStatus = "confirmed" | "pending" | "withdrawn";
 
 export type ParticipantRole = "organizer" | "participant";
 
+export interface ReassignmentStats {
+  strategy: "direct" | "min_cost_matching" | "blocked" | "";
+  assignmentVersion: number;
+  totalActiveParticipants: number;
+  unchangedAssignmentsCount: number;
+  changedAssignmentsCount: number;
+  assignmentPreservationPercent: number;
+  purchasedGiftsPreservedCount: number;
+  purchasedGiftsChangedCount: number;
+  notifiedParticipantsCount: number;
+  interventionRequired: boolean;
+  reason: string;
+  reassignedAt: string;
+}
+
 export interface ExchangeEvent {
   eventId: string;
   name: string;
@@ -25,7 +40,11 @@ export interface ExchangeEvent {
   userRole?: ParticipantRole;
   drawCompleted?: boolean;
   drawCompletedAt?: string;
+  drawBlocked?: boolean;
+  drawBlockedReason?: string;
+  assignmentVersion?: number;
   matchedParticipantCount?: number;
+  reassignmentStats?: ReassignmentStats | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -33,9 +52,20 @@ export interface ExchangeEvent {
 export interface GenerateDrawResponse {
   drawCompleted: boolean;
   drawCompletedAt: string;
+  assignmentVersion?: number;
   matchedParticipantCount: number;
   excludedWithdrawnCount: number;
   eventStatus: EventStatus;
+  message: string;
+}
+
+export interface DropoutReassignmentResponse {
+  reassigned: boolean;
+  drawBlocked: boolean;
+  drawPreserved: boolean;
+  interventionRequired: boolean;
+  assignmentVersion: number;
+  stats: ReassignmentStats;
   message: string;
 }
 
@@ -81,7 +111,7 @@ export interface DashboardNotification {
   id: string;
   eventId: string;
   eventName: string;
-  type: "deadline" | "active" | "closed" | "info";
+  type: "deadline" | "active" | "closed" | "reassignment" | "info";
   message: string;
   timestamp: string;
 }
@@ -144,10 +174,14 @@ export interface ConfidentialAssignment {
   recipientId: string;
   recipientName: string;
   assignedAt: string;
+  giftPurchased?: boolean;
+  assignmentVersion?: number;
 }
 
 export interface MyAssignmentResponse {
   assigned: boolean;
+  drawBlocked?: boolean;
+  drawBlockedReason?: string;
   assignment: ConfidentialAssignment | null;
 }
 
@@ -159,6 +193,8 @@ export interface RevealEventSummary {
   maxBudget: number;
   currency: CurrencyCode;
   status: EventStatus;
+  drawBlocked?: boolean;
+  drawBlockedReason?: string;
 }
 
 export interface RevealAssignmentInfo {
@@ -166,11 +202,14 @@ export interface RevealAssignmentInfo {
   recipientId: string;
   recipientName: string;
   assignedAt: string;
+  giftPurchased?: boolean;
   assignmentVersion: string;
 }
 
 export interface MyAssignmentRevealResponse {
   assigned: boolean;
+  drawBlocked?: boolean;
+  drawBlockedReason?: string;
   event: RevealEventSummary;
   assignment: RevealAssignmentInfo | null;
   recipientWishlist: PrivateWishlist | null;
