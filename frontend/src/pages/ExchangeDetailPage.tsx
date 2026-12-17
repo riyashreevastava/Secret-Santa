@@ -324,12 +324,21 @@ export function ExchangeDetailPage() {
           )}`
         }
         actions={
-          <Link
-            to="/exchanges"
-            className="rounded-xl border border-gold/50 bg-cream-100 px-4 py-2 text-sm font-semibold text-forest hover:bg-cream-200"
-          >
-            Back to Dashboard
-          </Link>
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to={`/exchanges/${event.eventId}/reveal`}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-burgundy px-4 py-2 text-sm font-semibold text-cream hover:bg-burgundy-700"
+            >
+              <Gift className="h-4 w-4 text-gold" />
+              <span>Open Reveal Page</span>
+            </Link>
+            <Link
+              to="/exchanges"
+              className="rounded-xl border border-gold/50 bg-cream-100 px-4 py-2 text-sm font-semibold text-forest hover:bg-cream-200"
+            >
+              Back to Dashboard
+            </Link>
+          </div>
         }
       />
 
