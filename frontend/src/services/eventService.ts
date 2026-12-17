@@ -35,9 +35,10 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (isCognitoConfigured()) {
     const session = await fetchAuthSession();
     const token = session.tokens?.idToken?.toString();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
+    if (!token) {
+      throw new Error("Your Cognito session has expired. Please sign in again.");
     }
+    headers.set("Authorization", `Bearer ${token}`);
   }
 
   const base = env.apiBaseUrl.replace(/\/+$/, "");
@@ -47,9 +48,13 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   });
   const data = (await response.json().catch(() => ({}))) as T & {
     error?: string;
+    requestId?: string;
   };
   if (!response.ok) {
-    throw new Error(data.error || `Request failed (${response.status})`);
+    const suffix = data.requestId ? ` (ref: ${data.requestId})` : "";
+    throw new Error(
+      `${data.error || `Request failed (${response.status})`}${suffix}`
+    );
   }
   return data;
 }
