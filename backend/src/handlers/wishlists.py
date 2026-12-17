@@ -70,6 +70,11 @@ def lambda_handler(
         if raw_path.endswith("/assignments"):
             svc.forbid_all_assignments_access(event_id, user)
 
+        if method == "GET" and raw_path.endswith("/my-assignment"):
+            return json_response(
+                200, svc.get_my_reveal(event_id, user), allowed_origin=origin
+            )
+
         if method == "GET" and raw_path.endswith("/assignment"):
             return json_response(
                 200, svc.get_my_assignment(event_id, user), allowed_origin=origin
