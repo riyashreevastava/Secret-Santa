@@ -1,15 +1,24 @@
 """API Gateway Lambda handler for SantaSync exchange management endpoints."""
 
 import json
+import logging
 from typing import Any
 
 import boto3
 
 from common.auth import UnauthorizedError, extract_request_user
 from common.config import get_settings
-from common.responses import error_response, json_response
+from common.logger import get_logger, log_event
+from common.responses import (
+    error_response,
+    get_request_id,
+    json_response,
+    resolve_cors_origin,
+)
 from services.draw_service import DrawService
 from services.event_service import EventService, EventServiceError
+
+_LOGGER = get_logger("santasync.events")
 
 _SERVICE: EventService | None = None
 _DRAW_SERVICE: DrawService | None = None
@@ -60,7 +69,8 @@ def lambda_handler(
 ) -> dict[str, Any]:
     """Route /events* API Gateway requests to EventService."""
     settings = get_settings()
-    origin = settings.allowed_origin
+    origin = resolve_cors_origin(event, settings.allowed_origin)
+    request_id = get_request_id(event, context)
     method = (
         event.get("requestContext", {}).get("http", {}).get("method")
         or event.get("httpMethod")
@@ -78,6 +88,15 @@ def lambda_handler(
     try:
         user = extract_request_user(event)
         body = _parse_body(event)
+        log_event(
+            _LOGGER,
+            logging.INFO,
+            "Events request",
+            requestId=request_id,
+            method=method,
+            path=raw_path,
+            userId=user.user_id,
+        )
 
         if method == "GET" and raw_path.endswith("/events/lookup"):
             code = str(query_params.get("code", ""))
@@ -165,8 +184,40 @@ def lambda_handler(
             updated = svc.update_exchange(event_id, user.user_id, body)
             return json_response(200, {"event": updated}, allowed_origin=origin)
 
-        return error_response(404, "Route not found.", allowed_origin=origin)
+        return error_response(
+            404, "Route not found.", allowed_origin=origin, request_id=request_id
+        )
     except UnauthorizedError as exc:
-        return error_response(401, str(exc), allowed_origin=origin)
+        log_event(
+            _LOGGER,
+            logging.WARNING,
+            "Unauthorized events request",
+            requestId=request_id,
+            path=raw_path,
+        )
+        return error_response(
+            401, str(exc), allowed_origin=origin, request_id=request_id
+        )
     except EventServiceError as exc:
-        return error_response(exc.status_code, exc.message, allowed_origin=origin)
+        log_event(
+            _LOGGER,
+            logging.WARNING,
+            "Events domain error",
+            requestId=request_id,
+            statusCode=exc.status_code,
+            path=raw_path,
+        )
+        return error_response(
+            exc.status_code, exc.message, allowed_origin=origin, request_id=request_id
+        )
+    except Exception:
+        _LOGGER.exception(
+            "Unhandled error in events handler",
+            extra={"extra_fields": {"requestId": request_id, "path": raw_path}},
+        )
+        return error_response(
+            500,
+            "Internal server error.",
+            allowed_origin=origin,
+            request_id=request_id,
+        )

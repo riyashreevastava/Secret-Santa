@@ -1,15 +1,24 @@
 """API Gateway Lambda handler for SantaSync matching restrictions."""
 
 import json
+import logging
 from typing import Any
 
 import boto3
 
 from common.auth import UnauthorizedError, extract_request_user
 from common.config import get_settings
-from common.responses import error_response, json_response
+from common.logger import get_logger, log_event
+from common.responses import (
+    error_response,
+    get_request_id,
+    json_response,
+    resolve_cors_origin,
+)
 from services.event_service import EventServiceError
 from services.restriction_service import RestrictionService
+
+_LOGGER = get_logger("santasync.restrictions")
 
 _SERVICE: RestrictionService | None = None
 
@@ -45,7 +54,8 @@ def lambda_handler(
 ) -> dict[str, Any]:
     """Route /events/{eventId}/restrictions* endpoints."""
     settings = get_settings()
-    origin = settings.allowed_origin
+    origin = resolve_cors_origin(event, settings.allowed_origin)
+    request_id = get_request_id(event, context)
     method = (
         event.get("requestContext", {}).get("http", {}).get("method")
         or event.get("httpMethod")
@@ -64,6 +74,15 @@ def lambda_handler(
     try:
         user = extract_request_user(event)
         body = _parse_body(event)
+        log_event(
+            _LOGGER,
+            logging.INFO,
+            "Restrictions request",
+            requestId=request_id,
+            method=method,
+            eventId=event_id,
+            userId=user.user_id,
+        )
 
         if not event_id:
             return error_response(400, "eventId is required.", allowed_origin=origin)
@@ -94,8 +113,40 @@ def lambda_handler(
                 allowed_origin=origin,
             )
 
-        return error_response(404, "Route not found.", allowed_origin=origin)
+        return error_response(
+            404, "Route not found.", allowed_origin=origin, request_id=request_id
+        )
     except UnauthorizedError as exc:
-        return error_response(401, str(exc), allowed_origin=origin)
+        log_event(
+            _LOGGER,
+            logging.WARNING,
+            "Unauthorized restrictions request",
+            requestId=request_id,
+            eventId=event_id,
+        )
+        return error_response(
+            401, str(exc), allowed_origin=origin, request_id=request_id
+        )
     except EventServiceError as exc:
-        return error_response(exc.status_code, exc.message, allowed_origin=origin)
+        log_event(
+            _LOGGER,
+            logging.WARNING,
+            "Restrictions domain error",
+            requestId=request_id,
+            statusCode=exc.status_code,
+            eventId=event_id,
+        )
+        return error_response(
+            exc.status_code, exc.message, allowed_origin=origin, request_id=request_id
+        )
+    except Exception:
+        _LOGGER.exception(
+            "Unhandled error in restrictions handler",
+            extra={"extra_fields": {"requestId": request_id, "eventId": event_id}},
+        )
+        return error_response(
+            500,
+            "Internal server error.",
+            allowed_origin=origin,
+            request_id=request_id,
+        )
