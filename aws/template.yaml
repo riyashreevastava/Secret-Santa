@@ -283,6 +283,22 @@ Resources:
             Method: GET
             Auth:
               Authorizer: CognitoJwtAuthorizer
+        GetAnonymousMessages:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/messages
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        SendAnonymousMessage:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref SantaSyncApi
+            Path: /events/{eventId}/messages
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
 
   RestrictionsApiLogGroup:
     Type: AWS::Logs::LogGroup
