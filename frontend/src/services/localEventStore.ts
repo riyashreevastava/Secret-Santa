@@ -1,6 +1,9 @@
 import type { AuthUser } from "../types/auth.ts";
 import type {
   AddExclusionInput,
+  AnonymousMessage,
+  AnonymousParticipationStats,
+  AnonymousThreadsResponse,
   ConfidentialAssignment,
   CreateExchangeInput,
   CurrencyCode,
@@ -14,7 +17,9 @@ import type {
   ExchangeRestrictions,
   ExclusionRule,
   GenerateDrawResponse,
+  GiftDeliveryStatus,
   InviteLookupResult,
+  MessageThreadRole,
   MyAssignmentResponse,
   MyAssignmentRevealResponse,
   PreviousYearPair,
@@ -44,6 +49,15 @@ interface UserNotificationRecord extends DashboardNotification {
   userId: string;
 }
 
+interface StoredAnonymousMessage {
+  messageId: string;
+  eventId: string;
+  threadGiverId: string;
+  senderRole: "santa" | "recipient";
+  body: string;
+  createdAt: string;
+}
+
 interface LocalStoreState {
   events: ExchangeEvent[];
   participants: ExchangeParticipant[];
@@ -52,6 +66,7 @@ interface LocalStoreState {
   exclusions: ExclusionRule[];
   restrictionSettings: RestrictionConfigRecord[];
   notifications: UserNotificationRecord[];
+  messages: StoredAnonymousMessage[];
 }
 
 export interface StorageAdapter {
@@ -472,6 +487,17 @@ function buildSeedState(user?: AuthUser | null): LocalStoreState {
     },
   ];
 
+  const messages: StoredAnonymousMessage[] = [
+    {
+      messageId: "msg-seed-1",
+      eventId: "evt-winter-2026",
+      threadGiverId: ownerId,
+      senderRole: "santa",
+      body: "Ho ho ho! Do you prefer green tea or classic matcha?",
+      createdAt: nowIso,
+    },
+  ];
+
   return {
     events,
     participants,
@@ -480,6 +506,7 @@ function buildSeedState(user?: AuthUser | null): LocalStoreState {
     exclusions,
     restrictionSettings,
     notifications: [],
+    messages,
   };
 }
 
@@ -510,6 +537,9 @@ function loadStore(storage: StorageAdapter, user?: AuthUser | null): LocalStoreS
         notifications: Array.isArray(parsed.notifications)
           ? parsed.notifications
           : [],
+        messages: Array.isArray(parsed.messages)
+          ? parsed.messages
+          : seed.messages,
       };
       return hydrated;
     }
@@ -1297,10 +1327,81 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
       if (!hasAccess) {
         throw new Error("You do not have access to this exchange.");
       }
+      const isOrganizer = event.organizerId === user.id;
+      let participationStats: AnonymousParticipationStats | null = null;
+      if (isOrganizer) {
+        const confirmedCount = participants.filter(
+          (p) => p.registrationStatus === "confirmed"
+        ).length;
+        const pendingCount = participants.filter(
+          (p) => p.registrationStatus === "pending"
+        ).length;
+        const withdrawnCount = participants.filter(
+          (p) => p.registrationStatus === "withdrawn"
+        ).length;
+        const activeIds = new Set(
+          participants
+            .filter((p) => p.registrationStatus !== "withdrawn")
+            .map((p) => p.participantId)
+        );
+        const wishlistCompletedCount = store.wishlists.filter(
+          (w) =>
+            w.eventId === eventId &&
+            activeIds.has(w.ownerId) &&
+            (w.items.length > 0 ||
+              w.hobbies.length > 0 ||
+              w.interests.length > 0 ||
+              w.preferredBrands.length > 0)
+        ).length;
+        const activeAssignments = store.assignments.filter(
+          (a) => a.eventId === eventId && activeIds.has(a.giverId)
+        );
+        let giftsPurchasedCount = 0;
+        let giftsShippedCount = 0;
+        let giftsDeliveredCount = 0;
+        for (const row of activeAssignments) {
+          const st: GiftDeliveryStatus =
+            row.giftDeliveryStatus ??
+            (row.giftPurchased ? "purchased" : "not_started");
+          if (st === "purchased" || st === "shipped" || st === "delivered") {
+            giftsPurchasedCount += 1;
+          }
+          if (st === "shipped" || st === "delivered") {
+            giftsShippedCount += 1;
+          }
+          if (st === "delivered") {
+            giftsDeliveredCount += 1;
+          }
+        }
+        const activeCount = activeIds.size;
+        participationStats = {
+          totalParticipants: participants.length,
+          activeParticipants: activeCount,
+          confirmedCount,
+          pendingCount,
+          withdrawnCount,
+          wishlistCompletedCount,
+          wishlistCompletionPercent:
+            activeCount > 0
+              ? Math.round((wishlistCompletedCount / activeCount) * 1000) / 10
+              : 0,
+          giftsPurchasedCount,
+          giftsShippedCount,
+          giftsDeliveredCount,
+          fulfillmentPercent:
+            activeAssignments.length > 0
+              ? Math.round(
+                  (giftsPurchasedCount / activeAssignments.length) * 1000
+                ) / 10
+              : 0,
+        };
+      }
+
       return {
         event,
         participants,
-        isOrganizer: event.organizerId === user.id,
+        isOrganizer,
+        participationStats,
       };
     },
 
@@ -1477,8 +1578,17 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
           event: eventSummary,
           assignment: null,
           recipientWishlist: null,
+          incomingGiftStatus: null,
         };
       }
+
+      const incomingRow = store.assignments.find(
+        (a) => a.eventId === eventId && a.recipientId === user.id
+      );
+      const incomingGiftStatus: GiftDeliveryStatus | null = incomingRow
+        ? incomingRow.giftDeliveryStatus ??
+          (incomingRow.giftPurchased ? "purchased" : "not_started")
+        : null;
 
       const assignment =
         store.assignments.find(
@@ -1493,6 +1603,7 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
           event: eventSummary,
           assignment: null,
           recipientWishlist: null,
+          incomingGiftStatus,
         };
       }
 
@@ -1500,6 +1611,10 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
         store.wishlists.find(
           (w) => w.eventId === eventId && w.ownerId === assignment.recipientId
         ) ?? emptyWishlist(eventId, assignment.recipientId);
+
+      const deliveryStatus: GiftDeliveryStatus =
+        assignment.giftDeliveryStatus ??
+        (assignment.giftPurchased ? "purchased" : "not_started");
 
       return {
         assigned: true,
@@ -1511,18 +1626,25 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
           recipientId: assignment.recipientId,
           recipientName: assignment.recipientName,
           assignedAt: assignment.assignedAt,
-          giftPurchased: Boolean(assignment.giftPurchased),
+          giftPurchased: deliveryStatus !== "not_started",
+          giftDeliveryStatus: deliveryStatus,
           assignmentVersion: `${assignment.recipientId}:${assignment.assignedAt}`,
         },
         recipientWishlist,
+        incomingGiftStatus,
       };
     },
 
     markGiftPurchased(
       user: AuthUser,
       eventId: string,
-      purchased: boolean
-    ): { eventId: string; giftPurchased: boolean; giftPurchasedAt: string } {
+      purchasedOrStatus: boolean | GiftDeliveryStatus
+    ): {
+      eventId: string;
+      giftPurchased: boolean;
+      giftDeliveryStatus: GiftDeliveryStatus;
+      giftPurchasedAt: string;
+    } {
       const store = loadStore(storage, user);
       const event = ensureEventMember(store, eventId, user.id);
       if (event.drawBlocked) {
@@ -1534,17 +1656,207 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
       if (idx === -1) {
         throw new Error("You do not have an active assignment in this exchange.");
       }
+
+      const VALID_STATUSES: GiftDeliveryStatus[] = [
+        "not_started",
+        "purchased",
+        "shipped",
+        "delivered",
+      ];
+      let resolvedStatus: GiftDeliveryStatus;
+      if (typeof purchasedOrStatus === "boolean") {
+        resolvedStatus = purchasedOrStatus ? "purchased" : "not_started";
+      } else if (VALID_STATUSES.includes(purchasedOrStatus)) {
+        resolvedStatus = purchasedOrStatus;
+      } else {
+        throw new Error(`Unsupported gift delivery status: ${purchasedOrStatus}`);
+      }
+
+      const isPurchased = resolvedStatus !== "not_started";
       const nowIso = new Date().toISOString();
+      const targetRecipientId = store.assignments[idx].recipientId;
       store.assignments[idx] = {
         ...store.assignments[idx],
-        giftPurchased: Boolean(purchased),
+        giftPurchased: isPurchased,
+        giftDeliveryStatus: resolvedStatus,
       };
+
+      if (isPurchased && targetRecipientId) {
+        const LABELS: Record<GiftDeliveryStatus, string> = {
+          not_started: "Not Started",
+          purchased: "Purchased",
+          shipped: "Shipped / Wrapped",
+          delivered: "Delivered",
+        };
+        store.notifications.push({
+          id: `notif-gift-${eventId}-${Date.now()}-${Math.random()
+            .toString(36)
+            .slice(2, 6)}`,
+          userId: targetRecipientId,
+          eventId,
+          eventName: event.name,
+          type: "gift_status",
+          message: `Your Secret Santa in ${event.name} updated your gift status to: ${LABELS[resolvedStatus]}.`,
+          timestamp: nowIso,
+        });
+      }
+
       saveStore(store, storage);
       return {
         eventId,
-        giftPurchased: Boolean(purchased),
+        giftPurchased: isPurchased,
+        giftDeliveryStatus: resolvedStatus,
         giftPurchasedAt: nowIso,
       };
+    },
+
+    getAnonymousThreads(
+      user: AuthUser,
+      eventId: string
+    ): AnonymousThreadsResponse {
+      const store = loadStore(storage, user);
+      const event = ensureEventMember(store, eventId, user.id);
+      if (event.drawBlocked) {
+        return { drawBlocked: true, asGiver: null, asRecipient: null };
+      }
+
+      const buildThreadMessages = (
+        threadGiverId: string,
+        viewerRole: "santa" | "recipient",
+        recipientName: string
+      ): AnonymousMessage[] =>
+        store.messages
+          .filter(
+            (m) => m.eventId === eventId && m.threadGiverId === threadGiverId
+          )
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .map((m) => ({
+            messageId: m.messageId,
+            eventId: m.eventId,
+            senderRole: m.senderRole,
+            senderAlias:
+              viewerRole === "santa"
+                ? m.senderRole === "santa"
+                  ? "You (Secret Santa)"
+                  : recipientName
+                : m.senderRole === "santa"
+                  ? "Your Secret Santa"
+                  : "You",
+            isMine: m.senderRole === viewerRole,
+            body: m.body,
+            createdAt: m.createdAt,
+          }));
+
+      const asGiverAssign = store.assignments.find(
+        (a) => a.eventId === eventId && a.giverId === user.id
+      );
+      const asGiver = asGiverAssign
+        ? {
+            threadRole: "as_giver" as const,
+            otherPartyLabel: asGiverAssign.recipientName,
+            messages: buildThreadMessages(
+              user.id,
+              "santa",
+              asGiverAssign.recipientName
+            ),
+          }
+        : null;
+
+      const incomingAssign = store.assignments.find(
+        (a) => a.eventId === eventId && a.recipientId === user.id
+      );
+      const asRecipient = incomingAssign
+        ? {
+            threadRole: "as_recipient" as const,
+            otherPartyLabel: "Your Secret Santa (Anonymous)",
+            messages: buildThreadMessages(
+              incomingAssign.giverId,
+              "recipient",
+              "You"
+            ),
+          }
+        : null;
+
+      return { drawBlocked: false, asGiver, asRecipient };
+    },
+
+    sendAnonymousMessage(
+      user: AuthUser,
+      eventId: string,
+      threadRole: MessageThreadRole,
+      bodyText: string
+    ): AnonymousThreadsResponse {
+      const store = loadStore(storage, user);
+      const event = ensureEventMember(store, eventId, user.id);
+      if (event.drawBlocked) {
+        throw new Error(
+          "Messaging is paused while the draw requires organizer intervention."
+        );
+      }
+
+      const cleaned = bodyText.trim();
+      if (!cleaned || cleaned.length > 500) {
+        throw new Error("Message must be between 1 and 500 characters.");
+      }
+      if (threadRole !== "as_giver" && threadRole !== "as_recipient") {
+        throw new Error("threadRole must be 'as_giver' or 'as_recipient'.");
+      }
+
+      let threadGiverId = "";
+      let senderRole: "santa" | "recipient" = "santa";
+      let notifyUserId = "";
+      let notifMessage = "";
+
+      if (threadRole === "as_giver") {
+        const assign = store.assignments.find(
+          (a) => a.eventId === eventId && a.giverId === user.id
+        );
+        if (!assign) {
+          throw new Error("You do not have an assigned recipient yet.");
+        }
+        threadGiverId = user.id;
+        senderRole = "santa";
+        notifyUserId = assign.recipientId;
+        notifMessage = `Your Secret Santa in ${event.name} sent you an anonymous message.`;
+      } else {
+        const incoming = store.assignments.find(
+          (a) => a.eventId === eventId && a.recipientId === user.id
+        );
+        if (!incoming) {
+          throw new Error("You do not have an assigned Secret Santa yet.");
+        }
+        threadGiverId = incoming.giverId;
+        senderRole = "recipient";
+        notifyUserId = incoming.giverId;
+        notifMessage = `Your gift recipient in ${event.name} sent a message in your Secret Santa thread.`;
+      }
+
+      const nowIso = new Date().toISOString();
+      store.messages.push({
+        messageId: `msg-${Date.now().toString(36)}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`,
+        eventId,
+        threadGiverId,
+        senderRole,
+        body: cleaned,
+        createdAt: nowIso,
+      });
+
+      store.notifications.push({
+        id: `notif-msg-${eventId}-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2, 6)}`,
+        userId: notifyUserId,
+        eventId,
+        eventName: event.name,
+        type: "message",
+        message: notifMessage,
+        timestamp: nowIso,
+      });
+
+      saveStore(store, storage);
+      return this.getAnonymousThreads(user, eventId);
     },
 
     getAllAssignmentsForOrganizer(user: AuthUser, eventId: string): never {

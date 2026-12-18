@@ -4,6 +4,7 @@ import { env, isApiConfigured } from "../config/env";
 import type { AuthUser } from "../types/auth";
 import type {
   AddExclusionInput,
+  AnonymousThreadsResponse,
   CreateExchangeInput,
   DashboardNotification,
   DashboardSummary,
@@ -13,7 +14,9 @@ import type {
   ExchangeParticipant,
   ExchangeRestrictions,
   GenerateDrawResponse,
+  GiftDeliveryStatus,
   InviteLookupResult,
+  MessageThreadRole,
   MyAssignmentResponse,
   MyAssignmentRevealResponse,
   PrivateWishlist,
@@ -417,19 +420,59 @@ export const eventService = {
   async markGiftPurchased(
     user: AuthUser,
     eventId: string,
-    giftPurchased: boolean
-  ): Promise<{ eventId: string; giftPurchased: boolean; giftPurchasedAt: string }> {
+    purchasedOrStatus: boolean | GiftDeliveryStatus
+  ): Promise<{
+    eventId: string;
+    giftPurchased: boolean;
+    giftDeliveryStatus: GiftDeliveryStatus;
+    giftPurchasedAt: string;
+  }> {
+    const body =
+      typeof purchasedOrStatus === "boolean"
+        ? { giftPurchased: purchasedOrStatus }
+        : { giftDeliveryStatus: purchasedOrStatus };
     if (isApiConfigured()) {
       return apiFetch<{
         eventId: string;
         giftPurchased: boolean;
+        giftDeliveryStatus: GiftDeliveryStatus;
         giftPurchasedAt: string;
       }>(`/events/${encodeURIComponent(eventId)}/my-assignment`, {
         method: "PATCH",
-        body: JSON.stringify({ giftPurchased }),
+        body: JSON.stringify(body),
       });
     }
-    return localStore.markGiftPurchased(user, eventId, giftPurchased);
+    return localStore.markGiftPurchased(user, eventId, purchasedOrStatus);
+  },
+
+  async getAnonymousMessages(
+    user: AuthUser,
+    eventId: string
+  ): Promise<AnonymousThreadsResponse> {
+    if (isApiConfigured()) {
+      return apiFetch<AnonymousThreadsResponse>(
+        `/events/${encodeURIComponent(eventId)}/messages`
+      );
+    }
+    return localStore.getAnonymousThreads(user, eventId);
+  },
+
+  async sendAnonymousMessage(
+    user: AuthUser,
+    eventId: string,
+    threadRole: MessageThreadRole,
+    body: string
+  ): Promise<AnonymousThreadsResponse> {
+    if (isApiConfigured()) {
+      return apiFetch<AnonymousThreadsResponse>(
+        `/events/${encodeURIComponent(eventId)}/messages`,
+        {
+          method: "POST",
+          body: JSON.stringify({ threadRole, body }),
+        }
+      );
+    }
+    return localStore.sendAnonymousMessage(user, eventId, threadRole, body);
   },
 
   async reassignAfterDropout(
