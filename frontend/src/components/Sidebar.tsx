@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import {
   Gift,
   Home,
@@ -38,6 +39,19 @@ export function Sidebar({
 }: SidebarProps) {
   const { user, isAuthenticated, authMode, logout } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!mobileOpen) {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileOpen, onClose]);
 
   async function handleLogout() {
     await logout();
@@ -152,7 +166,12 @@ export function Sidebar({
       )}
 
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
+        <div
+          className="fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile navigation drawer"
+        >
           <div
             className="fixed inset-0 bg-forest-950/60 backdrop-blur-sm"
             onClick={onClose}
