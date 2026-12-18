@@ -628,39 +628,40 @@ export function OrganizerPanel({
                             </button>
                           )}
 
-                          {isConfirmingRemove ? (
-                            <div className="inline-flex items-center gap-1">
+                          {!drawAlreadyCompleted &&
+                            (isConfirmingRemove ? (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleRemove(participant)}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-burgundy px-2.5 py-1 text-xs font-semibold text-cream hover:bg-burgundy-700 disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <span>Confirm</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRemoveId(null)}
+                                  className="rounded-lg border border-gold/40 p-1 text-forest/70 hover:bg-cream-200"
+                                  aria-label="Cancel removal"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            ) : (
                               <button
                                 type="button"
                                 disabled={isBusy}
-                                onClick={() => handleRemove(participant)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-burgundy px-2.5 py-1 text-xs font-semibold text-cream hover:bg-burgundy-700 disabled:opacity-50"
+                                onClick={() =>
+                                  setConfirmRemoveId(participant.participantId)
+                                }
+                                className="inline-flex items-center gap-1 rounded-lg border border-burgundy/30 bg-burgundy/10 px-2.5 py-1 text-xs font-semibold text-burgundy hover:bg-burgundy hover:text-cream disabled:opacity-50"
                               >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                <span>Confirm</span>
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span>Remove</span>
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmRemoveId(null)}
-                                className="rounded-lg border border-gold/40 p-1 text-forest/70 hover:bg-cream-200"
-                                aria-label="Cancel removal"
-                              >
-                                <X className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() =>
-                                setConfirmRemoveId(participant.participantId)
-                              }
-                              className="inline-flex items-center gap-1 rounded-lg border border-burgundy/30 bg-burgundy/10 px-2.5 py-1 text-xs font-semibold text-burgundy hover:bg-burgundy hover:text-cream disabled:opacity-50"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                              <span>Remove</span>
-                            </button>
-                          )}
+                            ))}
                         </div>
                       )}
                     </td>

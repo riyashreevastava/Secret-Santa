@@ -18,7 +18,14 @@ export function ExchangeCard({ exchange }: { exchange: ExchangeEvent }) {
     <article className="flex flex-col justify-between rounded-2xl border border-gold/40 bg-cream-100 p-5 shadow-sm transition-transform duration-200 hover:-translate-y-0.5">
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <EventStatusBadge status={exchange.status} />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <EventStatusBadge status={exchange.status} />
+            {exchange.drawBlocked && (
+              <span className="inline-flex items-center rounded-full border border-burgundy/40 bg-burgundy/15 px-2.5 py-0.5 text-xs font-semibold text-burgundy-900">
+                Draw Paused
+              </span>
+            )}
+          </div>
           <CountdownBadge
             targetDate={
               exchange.status === "upcoming"
