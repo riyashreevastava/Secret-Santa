@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --test ../tests/frontend/events.test.ts ../tests/frontend/wishlists_restrictions.test.ts ../tests/frontend/matching_draw.test.ts ../tests/frontend/reveal.test.ts ../tests/frontend/dropout_reassignment.test.ts ../tests/frontend/aws_integration.test.ts ../tests/frontend/enhancements.test.ts"
+    "test": "node --test ../tests/frontend/events.test.ts ../tests/frontend/wishlists_restrictions.test.ts ../tests/frontend/matching_draw.test.ts ../tests/frontend/reveal.test.ts ../tests/frontend/dropout_reassignment.test.ts ../tests/frontend/aws_integration.test.ts ../tests/frontend/enhancements.test.ts ../tests/frontend/audit_e2e.test.ts"
   },
   "dependencies": {
     "aws-amplify": "^6.12.0",
