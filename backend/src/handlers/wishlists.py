@@ -95,14 +95,45 @@ def lambda_handler(
             )
 
         if method == "PATCH" and raw_path.endswith("/my-assignment"):
-            if "giftPurchased" not in body:
+            if "giftDeliveryStatus" not in body and "giftPurchased" not in body:
                 return error_response(
-                    400, "giftPurchased boolean is required.", allowed_origin=origin
+                    400,
+                    "giftDeliveryStatus or giftPurchased is required.",
+                    allowed_origin=origin,
+                    request_id=request_id,
                 )
             return json_response(
                 200,
                 svc.mark_gift_purchased(
-                    event_id, user, bool(body.get("giftPurchased"))
+                    event_id,
+                    user,
+                    purchased=(
+                        bool(body.get("giftPurchased"))
+                        if "giftPurchased" in body
+                        else None
+                    ),
+                    delivery_status=(
+                        str(body.get("giftDeliveryStatus"))
+                        if "giftDeliveryStatus" in body
+                        else None
+                    ),
+                ),
+                allowed_origin=origin,
+            )
+
+        if method == "GET" and raw_path.endswith("/messages"):
+            return json_response(
+                200, svc.get_anonymous_threads(event_id, user), allowed_origin=origin
+            )
+
+        if method == "POST" and raw_path.endswith("/messages"):
+            return json_response(
+                201,
+                svc.send_anonymous_message(
+                    event_id=event_id,
+                    caller=user,
+                    thread_role=str(body.get("threadRole", "")),
+                    body_text=str(body.get("body", "")),
                 ),
                 allowed_origin=origin,
             )
