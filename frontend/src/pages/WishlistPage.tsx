@@ -266,9 +266,17 @@ export function WishlistPage() {
 
           {activeTab === "recipient" && selectedEvent && (
             <>
-              {assignment?.assigned &&
-              assignment.assignment &&
-              recipientWishlist ? (
+              {assignment?.drawBlocked ? (
+                <AlertBanner
+                  variant="error"
+                  message={
+                    assignment.drawBlockedReason ||
+                    "This exchange's draw is paused pending organizer intervention."
+                  }
+                />
+              ) : assignment?.assigned &&
+                assignment.assignment &&
+                recipientWishlist ? (
                 <WishlistSection
                   wishlist={recipientWishlist}
                   currency={selectedEvent.currency}
