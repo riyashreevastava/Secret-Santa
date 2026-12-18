@@ -1485,6 +1485,11 @@ export function createLocalEventStore(storage: StorageAdapter = defaultStorage) 
       if (participantId === event.organizerId) {
         throw new Error("The exchange organizer cannot be removed.");
       }
+      if (event.drawCompleted) {
+        throw new Error(
+          "Cannot remove a participant after the draw is completed; mark them as withdrawn to rebalance assignments."
+        );
+      }
       const exists = store.participants.some(
         (p) => p.eventId === eventId && p.participantId === participantId
       );
