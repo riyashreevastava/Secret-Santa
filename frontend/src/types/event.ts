@@ -101,17 +101,45 @@ export interface InviteLookupResult {
   joinBlockedReason: string | null;
 }
 
+export type GiftDeliveryStatus =
+  | "not_started"
+  | "purchased"
+  | "shipped"
+  | "delivered";
+
+export interface AnonymousParticipationStats {
+  totalParticipants: number;
+  activeParticipants: number;
+  confirmedCount: number;
+  pendingCount: number;
+  withdrawnCount: number;
+  wishlistCompletedCount: number;
+  wishlistCompletionPercent: number;
+  giftsPurchasedCount: number;
+  giftsShippedCount: number;
+  giftsDeliveredCount: number;
+  fulfillmentPercent: number;
+}
+
 export interface ExchangeDetail {
   event: ExchangeEvent;
   participants: ExchangeParticipant[];
   isOrganizer: boolean;
+  participationStats?: AnonymousParticipationStats | null;
 }
 
 export interface DashboardNotification {
   id: string;
   eventId: string;
   eventName: string;
-  type: "deadline" | "active" | "closed" | "reassignment" | "info";
+  type:
+    | "deadline"
+    | "active"
+    | "closed"
+    | "reassignment"
+    | "message"
+    | "gift_status"
+    | "info";
   message: string;
   timestamp: string;
 }
@@ -175,6 +203,7 @@ export interface ConfidentialAssignment {
   recipientName: string;
   assignedAt: string;
   giftPurchased?: boolean;
+  giftDeliveryStatus?: GiftDeliveryStatus;
   assignmentVersion?: number;
 }
 
@@ -203,6 +232,7 @@ export interface RevealAssignmentInfo {
   recipientName: string;
   assignedAt: string;
   giftPurchased?: boolean;
+  giftDeliveryStatus?: GiftDeliveryStatus;
   assignmentVersion: string;
 }
 
@@ -213,6 +243,31 @@ export interface MyAssignmentRevealResponse {
   event: RevealEventSummary;
   assignment: RevealAssignmentInfo | null;
   recipientWishlist: PrivateWishlist | null;
+  incomingGiftStatus?: GiftDeliveryStatus | null;
+}
+
+export type MessageThreadRole = "as_giver" | "as_recipient";
+
+export interface AnonymousMessage {
+  messageId: string;
+  eventId: string;
+  senderRole: "santa" | "recipient";
+  senderAlias: string;
+  isMine: boolean;
+  body: string;
+  createdAt: string;
+}
+
+export interface AnonymousMessageThread {
+  threadRole: MessageThreadRole;
+  otherPartyLabel: string;
+  messages: AnonymousMessage[];
+}
+
+export interface AnonymousThreadsResponse {
+  drawBlocked: boolean;
+  asGiver: AnonymousMessageThread | null;
+  asRecipient: AnonymousMessageThread | null;
 }
 
 export type RestrictionDirection = "one-way" | "mutual";
