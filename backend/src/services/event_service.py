@@ -588,6 +588,12 @@ class EventService:
         if target_user_id == organizer_id:
             raise EventServiceError("The exchange organizer cannot be removed.", 400)
 
+        if bool(event_item.get("drawCompleted", False)):
+            raise EventServiceError(
+                "Cannot remove a participant after the draw is completed; mark them as withdrawn to rebalance assignments.",
+                409,
+            )
+
         participant = self._get_participant_item(event_id, target_user_id)
         if not participant:
             raise EventServiceError("Participant not found.", 404)
