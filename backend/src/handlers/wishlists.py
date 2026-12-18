@@ -65,7 +65,7 @@ def lambda_handler(
     if method == "OPTIONS":
         return json_response(200, {"ok": True}, allowed_origin=origin)
 
-    raw_path = event.get("rawPath") or event.get("path") or ""
+    raw_path = (event.get("rawPath") or event.get("path") or "").rstrip("/")
     path_params = event.get("pathParameters") or {}
     event_id = str(path_params.get("eventId", ""))
     svc = service or _get_service()
