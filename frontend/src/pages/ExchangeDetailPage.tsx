@@ -13,6 +13,7 @@ import {
 import { Link, useLocation, useParams } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { SectionCard } from "../components/SectionCard";
+import { AnonymousMessagesCard } from "../components/events/AnonymousMessagesCard";
 import { CountdownBadge } from "../components/events/CountdownBadge";
 import { OrganizerPanel } from "../components/events/OrganizerPanel";
 import {
@@ -25,9 +26,11 @@ import { useAuth } from "../context/AuthContext";
 import { eventService } from "../services/eventService";
 import type {
   AddExclusionInput,
+  AnonymousThreadsResponse,
   DropoutReassignmentResponse,
   ExchangeDetail,
   ExchangeRestrictions,
+  MessageThreadRole,
   MyAssignmentResponse,
   PrivateWishlist,
   RegistrationStatus,
@@ -62,6 +65,7 @@ export function ExchangeDetailPage() {
   const [assignment, setAssignment] = useState<MyAssignmentResponse | null>(null);
   const [recipientWishlist, setRecipientWishlist] =
     useState<PrivateWishlist | null>(null);
+  const [threads, setThreads] = useState<AnonymousThreadsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
@@ -73,16 +77,18 @@ export function ExchangeDetailPage() {
     setLoading(true);
     setError("");
     try {
-      const [data, rst, mine, myAssign] = await Promise.all([
+      const [data, rst, mine, myAssign, msgThreads] = await Promise.all([
         eventService.getExchangeDetail(user, eventId),
         eventService.getRestrictions(user, eventId),
         eventService.getMyWishlist(user, eventId),
         eventService.getMyAssignment(user, eventId),
+        eventService.getAnonymousMessages(user, eventId),
       ]);
       setDetail(data);
       setRestrictions(rst);
       setMyWishlist(mine);
       setAssignment(myAssign);
+      setThreads(msgThreads);
       if (myAssign.assigned && myAssign.assignment) {
         const recWl = await eventService.getAuthorizedWishlist(
           user,
@@ -299,6 +305,22 @@ export function ExchangeDetailPage() {
     );
   }
 
+  async function handleSendAnonymousMessage(
+    threadRole: MessageThreadRole,
+    body: string
+  ) {
+    if (!user || !detail) {
+      return;
+    }
+    const updated = await eventService.sendAnonymousMessage(
+      user,
+      detail.event.eventId,
+      threadRole,
+      body
+    );
+    setThreads(updated);
+  }
+
   if (loading) {
     return (
       <div className="space-y-4">
@@ -473,6 +495,7 @@ export function ExchangeDetailPage() {
             event={event}
             participants={participants}
             restrictions={restrictions}
+            participationStats={detail.participationStats}
             onUpdateEvent={handleUpdateEvent}
             onUpdateParticipantStatus={handleUpdateParticipantStatus}
             onRemoveParticipant={handleRemoveParticipant}
@@ -543,6 +566,13 @@ export function ExchangeDetailPage() {
             onDeleteItem={handleDeleteWishlistItem}
           />
         </div>
+      )}
+
+      {threads && (threads.asGiver || threads.asRecipient || threads.drawBlocked) && (
+        <AnonymousMessagesCard
+          threads={threads}
+          onSendMessage={handleSendAnonymousMessage}
+        />
       )}
     </div>
   );

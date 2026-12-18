@@ -1,23 +1,59 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   Bell,
   CalendarCheck,
+  CheckCheck,
   CheckCircle2,
   Gift,
   PlusCircle,
+  RefreshCw,
   Sparkles,
   UserPlus,
+  X,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { PageHeader } from "../components/PageHeader";
 import { SectionCard } from "../components/SectionCard";
+import { ChristmasCountdown } from "../components/events/ChristmasCountdown";
 import { ExchangeCard } from "../components/events/ExchangeCard";
 import { AlertBanner } from "../components/ui/AlertBanner";
 import { useAuth } from "../context/AuthContext";
 import { eventService } from "../services/eventService";
-import type { DashboardSummary, ExchangeEvent } from "../types/event";
+import type {
+  DashboardNotification,
+  DashboardSummary,
+  ExchangeEvent,
+} from "../types/event";
 
 type BucketFilter = "all" | "active" | "upcoming" | "completed";
+const DISMISSED_NOTIFS_KEY = "santasync_dismissed_notifs_v1";
+
+function loadDismissedIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(DISMISSED_NOTIFS_KEY);
+    if (!raw) {
+      return new Set();
+    }
+    const parsed = JSON.parse(raw) as string[];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function getNotificationTarget(notif: DashboardNotification): {
+  to: string;
+  label: string;
+} {
+  if (
+    notif.type === "reassignment" ||
+    notif.type === "message" ||
+    notif.type === "gift_status"
+  ) {
+    return { to: `/exchanges/${notif.eventId}/reveal`, label: "Open reveal" };
+  }
+  return { to: `/exchanges/${notif.eventId}`, label: "Open exchange" };
+}
 
 /**
  * Authenticated SantaSync Dashboard displaying active, upcoming, and completed exchanges,
@@ -27,41 +63,48 @@ export function DashboardPage() {
   const { user } = useAuth();
   const [summary, setSummary] = useState<DashboardSummary | null>(null);
   const [filter, setFilter] = useState<BucketFilter>("all");
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() =>
+    loadDismissedIds()
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  useEffect(() => {
-    let cancelled = false;
-    async function load() {
-      if (!user) {
-        return;
-      }
-      setLoading(true);
-      setError("");
-      try {
-        const data = await eventService.getDashboard(user);
-        if (!cancelled) {
-          setSummary(data);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Could not load your exchanges."
-          );
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
+  const loadDashboard = useCallback(async () => {
+    if (!user) {
+      return;
     }
-    void load();
-    return () => {
-      cancelled = true;
-    };
+    setLoading(true);
+    setError("");
+    try {
+      const data = await eventService.getDashboard(user);
+      setSummary(data);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not load your exchanges."
+      );
+    } finally {
+      setLoading(false);
+    }
   }, [user]);
+
+  useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
+
+  function dismissNotifications(ids: string[]) {
+    setDismissedIds((prev) => {
+      const next = new Set(prev);
+      for (const id of ids) {
+        next.add(id);
+      }
+      try {
+        localStorage.setItem(DISMISSED_NOTIFS_KEY, JSON.stringify([...next]));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  }
 
   const sections: {
     key: Exclude<BucketFilter, "all">;
@@ -125,10 +168,29 @@ export function DashboardPage() {
         }
       />
 
-      {error && <AlertBanner variant="error" message={error} />}
+      {error && (
+        <div className="space-y-2">
+          <AlertBanner variant="error" message={error} />
+          <button
+            type="button"
+            onClick={() => void loadDashboard()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-forest/30 bg-cream-100 px-3.5 py-2 text-xs font-semibold text-forest hover:bg-cream-200"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            <span>Retry</span>
+          </button>
+        </div>
+      )}
+
+      <ChristmasCountdown />
 
       {loading ? (
-        <div className="grid gap-4 sm:grid-cols-3">
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label="Loading dashboard exchanges"
+          className="grid gap-4 sm:grid-cols-3"
+        >
           {[1, 2, 3].map((idx) => (
             <div
               key={idx}
@@ -169,36 +231,74 @@ export function DashboardPage() {
             </div>
 
             {/* Notifications */}
-            <SectionCard
-              title={`Notifications (${summary.notifications.length})`}
-              icon={<Bell className="h-5 w-5" />}
-            >
-              {summary.notifications.length === 0 ? (
-                <p className="text-sm text-forest/75">
-                  No new exchange notifications right now.
-                </p>
-              ) : (
-                <ul className="divide-y divide-gold/25">
-                  {summary.notifications.map((notif) => (
-                    <li
-                      key={notif.id}
-                      className="flex flex-col justify-between gap-2 py-2.5 text-sm sm:flex-row sm:items-center"
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <Gift className="mt-0.5 h-4 w-4 shrink-0 text-burgundy" />
-                        <span className="text-forest">{notif.message}</span>
+            {(() => {
+              const visibleNotifs = summary.notifications.filter(
+                (n) => !dismissedIds.has(n.id)
+              );
+              return (
+                <SectionCard
+                  title={`In-App Notifications (${visibleNotifs.length})`}
+                  icon={<Bell className="h-5 w-5" />}
+                >
+                  {visibleNotifs.length === 0 ? (
+                    <p className="text-sm text-forest/75">
+                      You&apos;re all caught up! Important updates for
+                      reassignments, anonymous messages, gift tracking, and
+                      deadlines appear here.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            dismissNotifications(visibleNotifs.map((n) => n.id))
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-gold/40 bg-cream px-2.5 py-1 text-xs font-semibold text-forest hover:bg-cream-200"
+                        >
+                          <CheckCheck className="h-3.5 w-3.5 text-forest" />
+                          <span>Mark all read</span>
+                        </button>
                       </div>
-                      <Link
-                        to={`/exchanges/${notif.eventId}`}
-                        className="shrink-0 text-xs font-semibold text-burgundy hover:underline"
-                      >
-                        Open exchange
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </SectionCard>
+                      <ul className="divide-y divide-gold/25">
+                        {visibleNotifs.map((notif) => {
+                          const target = getNotificationTarget(notif);
+                          return (
+                            <li
+                              key={notif.id}
+                              className="flex flex-col justify-between gap-2 py-2.5 text-sm sm:flex-row sm:items-center"
+                            >
+                              <div className="flex items-start gap-2.5">
+                                <Gift className="mt-0.5 h-4 w-4 shrink-0 text-burgundy" />
+                                <span className="text-forest">
+                                  {notif.message}
+                                </span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-3">
+                                <Link
+                                  to={target.to}
+                                  className="text-xs font-semibold text-burgundy hover:underline"
+                                >
+                                  {target.label}
+                                </Link>
+                                <button
+                                  type="button"
+                                  onClick={() => dismissNotifications([notif.id])}
+                                  aria-label={`Dismiss notification: ${notif.message}`}
+                                  className="rounded p-1 text-forest/50 hover:bg-cream-200 hover:text-forest"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
+                </SectionCard>
+              );
+            })()}
 
             {/* Filter Pills */}
             <div className="flex flex-wrap items-center gap-2">

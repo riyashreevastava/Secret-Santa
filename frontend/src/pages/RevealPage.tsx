@@ -5,9 +5,11 @@ import {
   CheckCircle2,
   Gift,
   Lock,
+  PackageCheck,
   RefreshCw,
   ShieldCheck,
   ShoppingBag,
+  Truck,
   Wallet,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -15,12 +17,29 @@ import { FestiveSnowfall } from "../components/FestiveSnowfall";
 import { PageHeader } from "../components/PageHeader";
 import { SectionCard } from "../components/SectionCard";
 import { AnimatedGiftBox } from "../components/events/AnimatedGiftBox";
+import { AnonymousMessagesCard } from "../components/events/AnonymousMessagesCard";
 import { CountdownBadge } from "../components/events/CountdownBadge";
 import { WishlistSection } from "../components/events/WishlistSection";
 import { AlertBanner } from "../components/ui/AlertBanner";
 import { useAuth } from "../context/AuthContext";
 import { eventService } from "../services/eventService";
-import type { ExchangeEvent, MyAssignmentRevealResponse } from "../types/event";
+import type {
+  AnonymousThreadsResponse,
+  ExchangeEvent,
+  GiftDeliveryStatus,
+  MessageThreadRole,
+  MyAssignmentRevealResponse,
+} from "../types/event";
+
+const DELIVERY_STEPS: {
+  status: GiftDeliveryStatus;
+  label: string;
+}[] = [
+  { status: "not_started", label: "Not Started" },
+  { status: "purchased", label: "Purchased" },
+  { status: "shipped", label: "Shipped / Wrapped" },
+  { status: "delivered", label: "Delivered" },
+];
 import {
   formatBudgetRange,
   formatDisplayDate,
@@ -46,11 +65,13 @@ export function RevealPage() {
   const [selectedEventId, setSelectedEventId] = useState(routeEventId || "");
   const [revealData, setRevealData] =
     useState<MyAssignmentRevealResponse | null>(null);
+  const [threads, setThreads] = useState<AnonymousThreadsResponse | null>(null);
   const [isRevealed, setIsRevealed] = useState(false);
   const [assignmentChangedNotice, setAssignmentChangedNotice] = useState(false);
 
   const [loadingExchanges, setLoadingExchanges] = useState(true);
   const [loadingReveal, setLoadingReveal] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
   const [updatingPurchase, setUpdatingPurchase] = useState(false);
   const [error, setError] = useState("");
 
@@ -107,13 +128,18 @@ export function RevealPage() {
       return;
     }
     setLoadingReveal(true);
+    setLoadingMessages(true);
     setError("");
     setIsRevealed(false);
     setAssignmentChangedNotice(false);
 
     try {
-      const data = await eventService.getMyReveal(user, selectedEventId);
+      const [data, msgThreads] = await Promise.all([
+        eventService.getMyReveal(user, selectedEventId),
+        eventService.getAnonymousMessages(user, selectedEventId),
+      ]);
       setRevealData(data);
+      setThreads(msgThreads);
 
       if (!data.assigned || !data.assignment) {
         clearSeenAssignment(user.id, selectedEventId);
@@ -128,6 +154,7 @@ export function RevealPage() {
       }
     } catch (err) {
       setRevealData(null);
+      setThreads(null);
       setError(
         err instanceof Error
           ? err.message
@@ -135,6 +162,7 @@ export function RevealPage() {
       );
     } finally {
       setLoadingReveal(false);
+      setLoadingMessages(false);
     }
   }, [user, selectedEventId]);
 
@@ -158,22 +186,26 @@ export function RevealPage() {
     setIsRevealed(false);
   }, []);
 
-  async function handleTogglePurchased() {
+  async function handleDeliveryStatusChange(nextStatus: GiftDeliveryStatus) {
     if (!user || !selectedEventId || !revealData?.assignment) {
       return;
     }
-    const nextPurchased = !Boolean(revealData.assignment.giftPurchased);
     setUpdatingPurchase(true);
     setError("");
     try {
-      await eventService.markGiftPurchased(user, selectedEventId, nextPurchased);
+      const updated = await eventService.markGiftPurchased(
+        user,
+        selectedEventId,
+        nextStatus
+      );
       setRevealData((prev) =>
         prev && prev.assignment
           ? {
               ...prev,
               assignment: {
                 ...prev.assignment,
-                giftPurchased: nextPurchased,
+                giftPurchased: updated.giftPurchased,
+                giftDeliveryStatus: updated.giftDeliveryStatus,
               },
             }
           : prev
@@ -182,11 +214,27 @@ export function RevealPage() {
       setError(
         err instanceof Error
           ? err.message
-          : "Could not update gift purchase status."
+          : "Could not update gift delivery status."
       );
     } finally {
       setUpdatingPurchase(false);
     }
+  }
+
+  async function handleSendAnonymousMessage(
+    threadRole: MessageThreadRole,
+    body: string
+  ) {
+    if (!user || !selectedEventId) {
+      return;
+    }
+    const updated = await eventService.sendAnonymousMessage(
+      user,
+      selectedEventId,
+      threadRole,
+      body
+    );
+    setThreads(updated);
   }
 
   return (
@@ -408,37 +456,79 @@ export function RevealPage() {
                   <div className="rounded-2xl border border-gold/40 bg-cream-100 p-4 shadow-sm">
                     <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-forest">
                       <ShieldCheck className="h-3.5 w-3.5 text-gold-600" />
-                      Gift Status &amp; Privacy
+                      Gift Purchase &amp; Delivery
                     </p>
                     <p className="mt-1.5 text-xs leading-relaxed text-forest/80">
-                      Only you can see this match. Marking your gift as purchased
-                      protects it from automatic reassignment if someone drops out.
+                      Track your gift progress. Marking it purchased or beyond
+                      protects it during dropout reassignment.
                     </p>
-                    <button
-                      type="button"
-                      disabled={updatingPurchase}
-                      onClick={handleTogglePurchased}
-                      className={[
-                        "mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60",
-                        revealData.assignment.giftPurchased
-                          ? "bg-forest text-gold"
-                          : "border border-burgundy/40 bg-burgundy/10 text-burgundy hover:bg-burgundy hover:text-cream",
-                      ].join(" ")}
+                    <div
+                      className="mt-3 grid grid-cols-2 gap-1.5"
+                      role="group"
+                      aria-label="Gift purchase and delivery status"
                     >
-                      {revealData.assignment.giftPurchased ? (
-                        <>
-                          <CheckCircle2 className="h-4 w-4" />
-                          <span>Gift Purchased (Protected)</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShoppingBag className="h-4 w-4" />
-                          <span>Mark Gift as Purchased</span>
-                        </>
-                      )}
-                    </button>
+                      {DELIVERY_STEPS.map((step) => {
+                        const currentStatus =
+                          revealData.assignment?.giftDeliveryStatus ??
+                          (revealData.assignment?.giftPurchased
+                            ? "purchased"
+                            : "not_started");
+                        const active = currentStatus === step.status;
+                        return (
+                          <button
+                            key={step.status}
+                            type="button"
+                            disabled={updatingPurchase}
+                            aria-pressed={active}
+                            onClick={() =>
+                              void handleDeliveryStatusChange(step.status)
+                            }
+                            className={[
+                              "inline-flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors disabled:opacity-60",
+                              active
+                                ? "bg-forest text-gold shadow-xs"
+                                : "border border-gold/45 bg-cream text-forest hover:bg-cream-200",
+                            ].join(" ")}
+                          >
+                            {step.status === "purchased" && (
+                              <ShoppingBag className="h-3 w-3" />
+                            )}
+                            {step.status === "shipped" && (
+                              <Truck className="h-3 w-3" />
+                            )}
+                            {step.status === "delivered" && (
+                              <PackageCheck className="h-3 w-3" />
+                            )}
+                            {step.status === "not_started" && (
+                              <CheckCircle2 className="h-3 w-3 opacity-60" />
+                            )}
+                            <span>{step.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
+
+                {revealData.incomingGiftStatus &&
+                  revealData.incomingGiftStatus !== "not_started" && (
+                    <div
+                      role="status"
+                      className="flex items-center gap-2.5 rounded-2xl border border-gold/40 bg-cream-100 px-4 py-3 text-xs text-forest"
+                    >
+                      <Truck className="h-4 w-4 shrink-0 text-burgundy" />
+                      <span>
+                        <strong>Your Incoming Gift Status:</strong> Your Secret
+                        Santa (anonymous) marked your gift as{" "}
+                        <span className="font-semibold text-burgundy">
+                          {DELIVERY_STEPS.find(
+                            (s) => s.status === revealData.incomingGiftStatus
+                          )?.label || revealData.incomingGiftStatus}
+                        </span>
+                        .
+                      </span>
+                    </div>
+                  )}
 
                 {/* Authorized Recipient Wishlist & Interests */}
                 {revealData.recipientWishlist && (
@@ -450,9 +540,28 @@ export function RevealPage() {
                     title={`${revealData.assignment.recipientName}'s Authorized Wishlist (${revealData.recipientWishlist.items.length})`}
                   />
                 )}
+
+                <AnonymousMessagesCard
+                  threads={threads}
+                  loading={loadingMessages}
+                  onSendMessage={handleSendAnonymousMessage}
+                />
               </div>
             )}
           </div>
+        )}
+
+      {!loadingReveal &&
+        revealData &&
+        !revealData.drawBlocked &&
+        (!revealData.assigned || !isRevealed) &&
+        threads &&
+        threads.asRecipient && (
+          <AnonymousMessagesCard
+            threads={threads}
+            loading={loadingMessages}
+            onSendMessage={handleSendAnonymousMessage}
+          />
         )}
     </div>
   );
