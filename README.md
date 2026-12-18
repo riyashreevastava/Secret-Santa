@@ -1,4 +1,4 @@
-# SantaSync
+# Santa Chain
 
 An intelligent Secret Santa gift exchange platform built for the AWS Winter Hackathon.
 
