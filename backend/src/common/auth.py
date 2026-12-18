@@ -22,7 +22,7 @@ def extract_request_user(event: dict[str, Any]) -> RequestUser:
     authorizer = event.get("requestContext", {}).get("authorizer", {})
     claims = authorizer.get("jwt", {}).get("claims") or authorizer.get("claims") or {}
 
-    user_id = claims.get("sub") or claims.get("cognito:username")
+    user_id = str(claims.get("sub") or claims.get("cognito:username") or "").strip()
     if not user_id:
         raise UnauthorizedError("Authentication required.")
 
