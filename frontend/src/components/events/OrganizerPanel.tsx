@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import type {
   AddExclusionInput,
+  AnonymousParticipationStats,
   CurrencyCode,
   DropoutReassignmentResponse,
   EventStatus,
@@ -38,6 +39,7 @@ interface OrganizerPanelProps {
   event: ExchangeEvent;
   participants: ExchangeParticipant[];
   restrictions: ExchangeRestrictions | null;
+  participationStats?: AnonymousParticipationStats | null;
   onUpdateEvent: (input: UpdateExchangeInput) => Promise<void>;
   onUpdateParticipantStatus: (
     participantId: string,
@@ -70,6 +72,7 @@ export function OrganizerPanel({
   event,
   participants,
   restrictions,
+  participationStats,
   onUpdateEvent,
   onUpdateParticipantStatus,
   onRemoveParticipant,
@@ -266,6 +269,83 @@ export function OrganizerPanel({
     <div className="space-y-6">
       {feedback && (
         <AlertBanner variant={feedback.variant} message={feedback.message} />
+      )}
+
+      {/* Anonymous Participation Statistics */}
+      {participationStats && (
+        <SectionCard
+          title="Organizer Dashboard: Anonymous Participation Statistics"
+          icon={<Users className="h-5 w-5" />}
+        >
+          <div className="space-y-4">
+            <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-gold/30 bg-cream p-3.5">
+                <p className="text-forest/65">RSVP Breakdown</p>
+                <p className="mt-1 text-base font-bold text-forest">
+                  {participationStats.confirmedCount} Confirmed
+                </p>
+                <p className="mt-0.5 text-[11px] text-forest/70">
+                  {participationStats.pendingCount} Pending •{" "}
+                  {participationStats.withdrawnCount} Withdrawn
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-gold/30 bg-cream p-3.5">
+                <p className="text-forest/65">Wishlists Completed</p>
+                <p className="mt-1 text-base font-bold text-forest">
+                  {participationStats.wishlistCompletedCount} /{" "}
+                  {participationStats.activeParticipants} (
+                  {participationStats.wishlistCompletionPercent}%)
+                </p>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-cream-200">
+                  <div
+                    className="h-full rounded-full bg-forest"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        participationStats.wishlistCompletionPercent
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-gold/30 bg-cream p-3.5">
+                <p className="text-forest/65">Gifts Purchased</p>
+                <p className="mt-1 text-base font-bold text-forest">
+                  {participationStats.giftsPurchasedCount} /{" "}
+                  {participationStats.activeParticipants} (
+                  {participationStats.fulfillmentPercent}%)
+                </p>
+                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-cream-200">
+                  <div
+                    className="h-full rounded-full bg-burgundy"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        participationStats.fulfillmentPercent
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-gold/30 bg-cream p-3.5">
+                <p className="text-forest/65">Delivery Progress</p>
+                <p className="mt-1 text-base font-bold text-forest">
+                  {participationStats.giftsDeliveredCount} Delivered
+                </p>
+                <p className="mt-0.5 text-[11px] text-forest/70">
+                  {participationStats.giftsShippedCount} Shipped or Wrapped
+                </p>
+              </div>
+            </div>
+            <p className="text-xs text-forest/70">
+              Aggregate counts only — individual wishlists, gift statuses, and
+              match pairings remain strictly confidential.
+            </p>
+          </div>
+        </SectionCard>
       )}
 
       {/* Generate Secret Santa Draw */}
