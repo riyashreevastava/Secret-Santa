@@ -5,8 +5,24 @@ from typing import Any
 from urllib.parse import urlparse
 import uuid
 
+from boto3.dynamodb.conditions import Key
+
 from common.auth import RequestUser
 from services.event_service import EventServiceError
+
+VALID_DELIVERY_STATUSES = {
+    "not_started",
+    "purchased",
+    "shipped",
+    "delivered",
+}
+
+DELIVERY_STATUS_LABELS = {
+    "not_started": "Not Started",
+    "purchased": "Purchased",
+    "shipped": "Shipped / Wrapped",
+    "delivered": "Delivered",
+}
 
 VALID_GIFT_CATEGORIES = {
     "Electronics",
@@ -139,6 +155,26 @@ class WishlistService:
         )
         return resp.get("Item")
 
+    def _find_incoming_assignment_for_recipient(
+        self, event_id: str, recipient_id: str
+    ) -> dict[str, Any] | None:
+        """Internal lookup only: callers must NEVER receive the giver's identity."""
+        resp = self._table.query(
+            KeyConditionExpression=Key("PK").eq(f"EVENT#{event_id}")
+            & Key("SK").begins_with("ASSIGNMENT#")
+        )
+        for row in resp.get("Items", []):
+            if row.get("recipientId") == recipient_id:
+                return row
+        return None
+
+    @staticmethod
+    def _resolve_delivery_status(assignment: dict[str, Any]) -> str:
+        raw = str(assignment.get("giftDeliveryStatus", "")).strip().lower()
+        if raw in VALID_DELIVERY_STATUSES:
+            return raw
+        return "purchased" if bool(assignment.get("giftPurchased", False)) else "not_started"
+
     def get_my_assignment(self, event_id: str, caller: RequestUser) -> dict[str, Any]:
         """Return only the caller's own confidential assignment (never other users')."""
         event_item = self._ensure_event_member(event_id, caller.user_id)
@@ -157,6 +193,7 @@ class WishlistService:
             return {"assigned": False, "drawBlocked": False, "assignment": None}
         recipient_id = assignment["recipientId"]
         assigned_at = assignment.get("assignedAt", "")
+        delivery_status = self._resolve_delivery_status(assignment)
         return {
             "assigned": True,
             "drawBlocked": False,
@@ -166,7 +203,8 @@ class WishlistService:
                 "recipientId": recipient_id,
                 "recipientName": assignment.get("recipientName", "Assigned Recipient"),
                 "assignedAt": assigned_at,
-                "giftPurchased": bool(assignment.get("giftPurchased", False)),
+                "giftPurchased": delivery_status != "not_started",
+                "giftDeliveryStatus": delivery_status,
                 "assignmentVersion": f"{recipient_id}:{assigned_at}",
             },
         }
@@ -203,7 +241,15 @@ class WishlistService:
                 "event": event_summary,
                 "assignment": None,
                 "recipientWishlist": None,
+                "incomingGiftStatus": None,
             }
+
+        incoming_row = self._find_incoming_assignment_for_recipient(
+            event_id, caller.user_id
+        )
+        incoming_gift_status = (
+            self._resolve_delivery_status(incoming_row) if incoming_row else None
+        )
 
         assignment = self._get_assignment_for_giver(event_id, caller.user_id)
         if not assignment:
@@ -214,10 +260,12 @@ class WishlistService:
                 "event": event_summary,
                 "assignment": None,
                 "recipientWishlist": None,
+                "incomingGiftStatus": incoming_gift_status,
             }
 
         recipient_id = assignment["recipientId"]
         assigned_at = assignment.get("assignedAt", "")
+        delivery_status = self._resolve_delivery_status(assignment)
         wishlist_resp = self._table.get_item(
             Key={"PK": f"EVENT#{event_id}", "SK": f"WISHLIST#{recipient_id}"}
         )
@@ -238,16 +286,22 @@ class WishlistService:
                 "recipientId": recipient_id,
                 "recipientName": assignment.get("recipientName", "Assigned Recipient"),
                 "assignedAt": assigned_at,
-                "giftPurchased": bool(assignment.get("giftPurchased", False)),
+                "giftPurchased": delivery_status != "not_started",
+                "giftDeliveryStatus": delivery_status,
                 "assignmentVersion": f"{recipient_id}:{assigned_at}",
             },
             "recipientWishlist": recipient_wishlist,
+            "incomingGiftStatus": incoming_gift_status,
         }
 
     def mark_gift_purchased(
-        self, event_id: str, caller: RequestUser, purchased: bool
+        self,
+        event_id: str,
+        caller: RequestUser,
+        purchased: bool | None = None,
+        delivery_status: str | None = None,
     ) -> dict[str, Any]:
-        """Allow an active giver to mark whether they purchased a gift for their current match."""
+        """Allow an active giver to update gift purchase & delivery progress for their match."""
         event_item = self._ensure_event_member(event_id, caller.user_id)
         if bool(event_item.get("drawBlocked", False)):
             raise EventServiceError(
@@ -260,15 +314,226 @@ class WishlistService:
                 "You do not have an active assignment in this exchange.", 404
             )
 
+        if delivery_status is not None:
+            resolved_status = str(delivery_status).strip().lower()
+            if resolved_status not in VALID_DELIVERY_STATUSES:
+                raise EventServiceError(
+                    f"Unsupported gift delivery status: {resolved_status}."
+                )
+        elif purchased is not None:
+            resolved_status = "purchased" if purchased else "not_started"
+        else:
+            raise EventServiceError(
+                "Either giftDeliveryStatus or giftPurchased is required."
+            )
+
+        is_purchased = resolved_status != "not_started"
         now = _utc_iso()
-        assignment["giftPurchased"] = bool(purchased)
+        assignment["giftDeliveryStatus"] = resolved_status
+        assignment["giftPurchased"] = is_purchased
         assignment["giftPurchasedAt"] = now
         self._table.put_item(Item=assignment)
+
+        # Send anonymous status update notification to recipient (never reveal giver!)
+        recipient_id = assignment.get("recipientId")
+        if recipient_id and resolved_status != "not_started":
+            label = DELIVERY_STATUS_LABELS.get(resolved_status, resolved_status)
+            event_name = str(event_item.get("name", "Secret Santa Exchange"))
+            notif_id = f"notif-gift-{event_id}-{uuid.uuid4().hex[:8]}"
+            self._table.put_item(
+                Item={
+                    "PK": f"USER#{recipient_id}",
+                    "SK": f"NOTIFICATION#{event_id}#GIFT#{now}#{notif_id}",
+                    "notificationId": notif_id,
+                    "userId": recipient_id,
+                    "eventId": event_id,
+                    "eventName": event_name,
+                    "type": "gift_status",
+                    "message": (
+                        f"Your Secret Santa in {event_name} updated your gift status to: {label}."
+                    ),
+                    "createdAt": now,
+                }
+            )
+
         return {
             "eventId": event_id,
-            "giftPurchased": bool(purchased),
+            "giftPurchased": is_purchased,
+            "giftDeliveryStatus": resolved_status,
             "giftPurchasedAt": now,
         }
+
+    def _query_thread_messages(
+        self,
+        event_id: str,
+        thread_giver_id: str,
+        viewer_role: str,
+        recipient_name: str,
+    ) -> list[dict[str, Any]]:
+        resp = self._table.query(
+            KeyConditionExpression=Key("PK").eq(f"EVENT#{event_id}")
+            & Key("SK").begins_with(f"MSG#{thread_giver_id}#")
+        )
+        messages: list[dict[str, Any]] = []
+        for row in resp.get("Items", []):
+            sender_role = str(row.get("senderRole", "santa"))
+            if viewer_role == "santa":
+                sender_alias = (
+                    "You (Secret Santa)" if sender_role == "santa" else recipient_name
+                )
+            else:
+                sender_alias = (
+                    "Your Secret Santa" if sender_role == "santa" else "You"
+                )
+            messages.append(
+                {
+                    "messageId": row["messageId"],
+                    "eventId": event_id,
+                    "senderRole": sender_role,
+                    "senderAlias": sender_alias,
+                    "isMine": sender_role == viewer_role,
+                    "body": row["body"],
+                    "createdAt": row["createdAt"],
+                }
+            )
+        messages.sort(key=lambda m: m["createdAt"])
+        return messages
+
+    def get_anonymous_threads(
+        self, event_id: str, caller: RequestUser
+    ) -> dict[str, Any]:
+        """
+        Return the caller's two strictly isolated anonymous message threads:
+        - asGiver: conversation with caller's assigned recipient
+        - asRecipient: anonymous conversation with caller's Secret Santa (giver ID never exposed)
+        """
+        event_item = self._ensure_event_member(event_id, caller.user_id)
+        if bool(event_item.get("drawBlocked", False)):
+            return {
+                "drawBlocked": True,
+                "asGiver": None,
+                "asRecipient": None,
+            }
+
+        as_giver_assignment = self._get_assignment_for_giver(event_id, caller.user_id)
+        as_giver_thread = None
+        if as_giver_assignment:
+            rec_name = as_giver_assignment.get("recipientName", "Assigned Recipient")
+            as_giver_thread = {
+                "threadRole": "as_giver",
+                "otherPartyLabel": rec_name,
+                "messages": self._query_thread_messages(
+                    event_id, caller.user_id, "santa", rec_name
+                ),
+            }
+
+        incoming_assignment = self._find_incoming_assignment_for_recipient(
+            event_id, caller.user_id
+        )
+        as_recipient_thread = None
+        if incoming_assignment:
+            santa_giver_id = str(incoming_assignment["giverId"])
+            as_recipient_thread = {
+                "threadRole": "as_recipient",
+                "otherPartyLabel": "Your Secret Santa (Anonymous)",
+                "messages": self._query_thread_messages(
+                    event_id, santa_giver_id, "recipient", "You"
+                ),
+            }
+
+        return {
+            "drawBlocked": False,
+            "asGiver": as_giver_thread,
+            "asRecipient": as_recipient_thread,
+        }
+
+    def send_anonymous_message(
+        self,
+        event_id: str,
+        caller: RequestUser,
+        thread_role: str,
+        body_text: str,
+    ) -> dict[str, Any]:
+        """Send an anonymous message on either the giver or recipient thread."""
+        event_item = self._ensure_event_member(event_id, caller.user_id)
+        if bool(event_item.get("drawBlocked", False)):
+            raise EventServiceError(
+                "Messaging is paused while the draw requires organizer intervention.",
+                409,
+            )
+
+        cleaned = str(body_text or "").strip()
+        if not cleaned or len(cleaned) > 500:
+            raise EventServiceError(
+                "Message must be between 1 and 500 characters."
+            )
+
+        role = str(thread_role or "").strip().lower()
+        if role not in {"as_giver", "as_recipient"}:
+            raise EventServiceError(
+                "threadRole must be 'as_giver' or 'as_recipient'."
+            )
+
+        now = _utc_iso()
+        msg_id = f"msg-{uuid.uuid4().hex[:10]}"
+        event_name = str(event_item.get("name", "Secret Santa Exchange"))
+
+        if role == "as_giver":
+            assignment = self._get_assignment_for_giver(event_id, caller.user_id)
+            if not assignment:
+                raise EventServiceError(
+                    "You do not have an assigned recipient yet.", 404
+                )
+            thread_giver_id = caller.user_id
+            sender_role = "santa"
+            notify_user_id = str(assignment["recipientId"])
+            notif_msg = (
+                f"Your Secret Santa in {event_name} sent you an anonymous message."
+            )
+        else:
+            incoming = self._find_incoming_assignment_for_recipient(
+                event_id, caller.user_id
+            )
+            if not incoming:
+                raise EventServiceError(
+                    "You do not have an assigned Secret Santa yet.", 404
+                )
+            thread_giver_id = str(incoming["giverId"])
+            sender_role = "recipient"
+            notify_user_id = thread_giver_id
+            notif_msg = (
+                f"Your gift recipient in {event_name} sent a message in your Secret Santa thread."
+            )
+
+        self._table.put_item(
+            Item={
+                "PK": f"EVENT#{event_id}",
+                "SK": f"MSG#{thread_giver_id}#{now}#{msg_id}",
+                "messageId": msg_id,
+                "eventId": event_id,
+                "threadGiverId": thread_giver_id,
+                "senderRole": sender_role,
+                "body": cleaned,
+                "createdAt": now,
+            }
+        )
+
+        notif_id = f"notif-msg-{event_id}-{uuid.uuid4().hex[:8]}"
+        self._table.put_item(
+            Item={
+                "PK": f"USER#{notify_user_id}",
+                "SK": f"NOTIFICATION#{event_id}#MSG#{now}#{notif_id}",
+                "notificationId": notif_id,
+                "userId": notify_user_id,
+                "eventId": event_id,
+                "eventName": event_name,
+                "type": "message",
+                "message": notif_msg,
+                "createdAt": now,
+            }
+        )
+
+        return self.get_anonymous_threads(event_id, caller)
 
     def forbid_all_assignments_access(
         self, event_id: str, caller: RequestUser

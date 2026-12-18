@@ -433,6 +433,89 @@ class EventService:
             "notifications": notifications,
         }
 
+    def _compute_anonymous_participation_stats(
+        self, event_id: str, participants: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Compute strictly aggregate participation & fulfillment stats (zero assignment leakage)."""
+        confirmed = sum(
+            1 for p in participants if p["registrationStatus"] == "confirmed"
+        )
+        pending = sum(1 for p in participants if p["registrationStatus"] == "pending")
+        withdrawn = sum(
+            1 for p in participants if p["registrationStatus"] == "withdrawn"
+        )
+        active_ids = {
+            p["participantId"]
+            for p in participants
+            if p["registrationStatus"] != "withdrawn"
+        }
+
+        wishlist_resp = self._table.query(
+            KeyConditionExpression=Key("PK").eq(f"EVENT#{event_id}")
+            & Key("SK").begins_with("WISHLIST#")
+        )
+        wishlist_completed = 0
+        for wl in wishlist_resp.get("Items", []):
+            owner_id = wl.get("ownerId")
+            if owner_id not in active_ids:
+                continue
+            has_content = bool(
+                wl.get("items")
+                or wl.get("hobbies")
+                or wl.get("interests")
+                or wl.get("preferredBrands")
+            )
+            if has_content:
+                wishlist_completed += 1
+
+        assign_resp = self._table.query(
+            KeyConditionExpression=Key("PK").eq(f"EVENT#{event_id}")
+            & Key("SK").begins_with("ASSIGNMENT#")
+        )
+        gifts_purchased = 0
+        gifts_shipped = 0
+        gifts_delivered = 0
+        active_assignments = 0
+        for row in assign_resp.get("Items", []):
+            if row.get("giverId") not in active_ids:
+                continue
+            active_assignments += 1
+            status = str(row.get("giftDeliveryStatus", "")).strip().lower()
+            if not status:
+                status = "purchased" if bool(row.get("giftPurchased", False)) else "not_started"
+            if status in {"purchased", "shipped", "delivered"}:
+                gifts_purchased += 1
+            if status in {"shipped", "delivered"}:
+                gifts_shipped += 1
+            if status == "delivered":
+                gifts_delivered += 1
+
+        active_count = len(active_ids)
+        wishlist_pct = (
+            round((wishlist_completed / active_count) * 100.0, 1)
+            if active_count > 0
+            else 0.0
+        )
+        fulfillment_pct = (
+            round((gifts_purchased / active_assignments) * 100.0, 1)
+            if active_assignments > 0
+            else 0.0
+        )
+
+        return {
+            "totalParticipants": len(participants),
+            "activeParticipants": active_count,
+            "confirmedCount": confirmed,
+            "pendingCount": pending,
+            "withdrawnCount": withdrawn,
+            "wishlistCompletedCount": wishlist_completed,
+            "wishlistCompletionPercent": wishlist_pct,
+            "giftsPurchasedCount": gifts_purchased,
+            "giftsShippedCount": gifts_shipped,
+            "giftsDeliveredCount": gifts_delivered,
+            "fulfillmentPercent": fulfillment_pct,
+        }
+
     def get_exchange_detail(self, event_id: str, user_id: str) -> dict[str, Any]:
         event_item = self._get_event_item(event_id)
         if (
@@ -447,10 +530,16 @@ class EventService:
         )
         participants = [_clean_participant(row) for row in resp.get("Items", [])]
         participants.sort(key=lambda row: (row["role"] != "organizer", row["joinedAt"]))
+        is_organizer = event_item["organizerId"] == user_id
         return {
             "event": _clean_event_payload(event_item),
             "participants": participants,
-            "isOrganizer": event_item["organizerId"] == user_id,
+            "isOrganizer": is_organizer,
+            "participationStats": (
+                self._compute_anonymous_participation_stats(event_id, participants)
+                if is_organizer
+                else None
+            ),
         }
 
     def update_exchange(
